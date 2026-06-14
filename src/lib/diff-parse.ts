@@ -29,10 +29,6 @@ export function parseUnifiedDiff(patchText: string): ParsedDiff {
 
   let currentHunk: DiffHunk | null = null;
   let hunkLines: DiffLine[] = [];
-  let oldLine = 0;
-  let newLine = 0;
-  let oldCount = 0;
-  let newCount = 0;
 
   for (const line of lines) {
     const hunkMatch = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/);
@@ -43,16 +39,16 @@ export function parseUnifiedDiff(patchText: string): ParsedDiff {
         hunks.push(currentHunk);
       }
 
-      oldLine = parseInt(hunkMatch[1], 10);
-      oldCount = hunkMatch[2] ? parseInt(hunkMatch[2], 10) : 1;
-      newLine = parseInt(hunkMatch[3], 10);
-      newCount = hunkMatch[4] ? parseInt(hunkMatch[4], 10) : 1;
+      const parsedOldLine = parseInt(hunkMatch[1], 10);
+      const parsedOldCount = hunkMatch[2] ? parseInt(hunkMatch[2], 10) : 1;
+      const parsedNewLine = parseInt(hunkMatch[3], 10);
+      const parsedNewCount = hunkMatch[4] ? parseInt(hunkMatch[4], 10) : 1;
 
       currentHunk = {
-        oldStart: oldLine,
-        oldLines: oldCount,
-        newStart: newLine,
-        newLines: newCount,
+        oldStart: parsedOldLine,
+        oldLines: parsedOldCount,
+        newStart: parsedNewLine,
+        newLines: parsedNewCount,
         lines: [],
       };
       hunkLines = [];
