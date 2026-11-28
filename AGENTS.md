@@ -3,13 +3,13 @@
 ## Pointer
 - Meta-repo: `~/four-opencode-plugins/`
 - Repo: `four-bytes/four-opencode-supertools`
-- Package: `@four-bytes/four-opencode-supertools` v0.15.0
+- Package: `@four-bytes/four-opencode-supertools` v0.16.0
 - Build: `bun run build` → `dist/four-opencode-supertools.js`
 - Typecheck: `bun run typecheck` (`tsc --noEmit`, checks `src/` **and** `tests/`)
 - Lint: `bun run lint` (`eslint src/ tests/`)
 - Test: `bun test`
 
-## Tool Stack (35 tools, grouped into modules)
+## Tool Stack (36 tools, grouped into modules)
 Module bundles: `core` (editing/meta), `search`, `lsp`, `php` (AST), plus `typescript` (requires `lsp`; tsc/Deno lint/check/test), `go`, `rust`, `symfony`, `shopware`, `termlab` (terminal lab; tmux oracle, needs tmux for `term_run`/`trace_replay`/the `tmux` width model), `imagelab` (image lab; pure-TS PNG diff/sampling/compose, Sixel decode, WCAG contrast; opt-in unless golden PNG snapshots exist; no dependency on termlab/core); `doctrine` is reserved for a later issue. See `src/lib/modules/` and `src/modules/`.
 
 ### File Editing (4 tools)
@@ -67,6 +67,9 @@ The oracle is tmux only — an independent VT implementation, not the user's ter
 
 Pure TypeScript (`node:zlib` PNG codec, no new dependency), 16M-pixel cap, images always written to files — context gets numbers/paths/palettes only. Independent of `termlab` and `core`; opt-in via `"modules": ["imagelab"]` unless golden PNG snapshots are auto-detected. Details: `docs/imagelab.md`.
 
+### Rust (1 tool)
+- `rust_ssr` — type-aware structural search/replace via `rust-analyzer search` / `rust-analyzer ssr`, from the nearest Cargo project. `mode: search` returns compact `path:line` matches (the CLI prints text only, so matches are mapped back to the workspace); `mode: replace` snapshots `.rs` files, restores them after a default `dryRun` and returns a per-file `+/−` diff summary. Parse/resolve/panic failures map to `invalid-pattern`, `unresolved-pattern`, `no-project`, `internal-error`; returns `available:false` without rust-analyzer
+
 ### AST / Refactoring (4 tools)
 - `extract_method` — extract complete statements into a new method. Rejects partial statements, return/yield/goto, escaping break/continue, static `$this`, and values that escape
 - `rename_symbol` — rename a symbol. PHP: tree-sitter, one file, provably same-scope references (structural, NOT semantic cross-file resolution); variables require `line`. Go/Rust/TS/JS: LSP `prepareRename` + `rename`, applied atomically (needs `lsp` + the language module); `line` disambiguates, `preview`/`dry_run` preview without writing
@@ -77,9 +80,9 @@ Pure TypeScript (`node:zlib` PNG codec, no new dependency), 16M-pixel cap, image
 - Entry: `src/four-opencode-supertools.ts` — delegates to the module registry (`src/lib/modules/`) and registers the active tool bundles
 - Modules: `src/modules/<id>.ts` — one definition per module, tools loaded lazily via dynamic import
 - Tools: `src/tools/` — one file per tool, all use `tool()` from `@opencode-ai/plugin`
-- Lib: `src/lib/` — diff-parse.ts, debug-logger.ts, php-parser.ts (shared tree-sitter setup), `twig/` (tolerant Twig scanner, loader/template resolver, block chain), `shopware/` (plugin load order, theme inheritance/view chain, plugin report/lifecycle), `termlab/` (trace parser, tmux oracle, SGR screen model, width models, checksum), `imagelab/` (PNG codec, raster/colour helpers, diff/regions, compose + 5x7 label font, Sixel decoder, palette sampling, WCAG contrast, golden-snapshot detection)
+- Lib: `src/lib/` — diff-parse.ts, debug-logger.ts, php-parser.ts (shared tree-sitter setup), rust-ssr.ts (rust-analyzer runner, search-match location mapping, `.rs` snapshots and dry-run restore), `twig/` (tolerant Twig scanner, loader/template resolver, block chain), `shopware/` (plugin load order, theme inheritance/view chain, plugin report/lifecycle), `termlab/` (trace parser, tmux oracle, SGR screen model, width models, checksum), `imagelab/` (PNG codec, raster/colour helpers, diff/regions, compose + 5x7 label font, Sixel decoder, palette sampling, WCAG contrast, golden-snapshot detection)
 - Framework: `src/lib/framework/` — Symfony/Shopware detection, `bin/console` runner, and `.supertools.json` config
-- Tests: `tests/` — 725 tests, bun-native
+- Tests: `tests/` — 810 tests, bun-native
 
 ## Dependencies
 - `@opencode-ai/plugin` 1.15.13 (exact pin)

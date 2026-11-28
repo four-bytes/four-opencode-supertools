@@ -4,15 +4,20 @@
 import { existsSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 
+// Nearest directory at or above `dir` that holds a Cargo.toml; cargo runs from there.
+export function findCargoRootFromDir(dir: string): string | null {
+  let current = resolve(dir);
+  for (;;) {
+    if (existsSync(join(current, 'Cargo.toml'))) return current;
+    const parent = dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
+}
+
 // Nearest directory above the file that holds a Cargo.toml; cargo runs from there.
 export function findCargoRoot(filePath: string): string | null {
-  let dir = dirname(resolve(filePath));
-  for (;;) {
-    if (existsSync(join(dir, 'Cargo.toml'))) return dir;
-    const parent = dirname(dir);
-    if (parent === dir) return null;
-    dir = parent;
-  }
+  return findCargoRootFromDir(dirname(resolve(filePath)));
 }
 
 // Parse `cargo metadata --format-version 1 --no-deps` output for the workspace root.
