@@ -2,6 +2,16 @@
 
 All notable changes to this project. Format follows [Keep a Changelog](https://keepachangelog.com/); versions follow [SemVer](https://semver.org/).
 
+## [0.16.0] - 2026-11-28
+
+### Added
+- `rust_ssr` in the `rust` module: type-aware structural search/replace via `rust-analyzer search` / `rust-analyzer ssr`, run from the nearest Cargo project. Search maps the CLI's text-only matches back to compact `path:line` references; replace snapshots every `.rs` file, restores it and returns a per-file `+/−` diff summary while `dryRun` is true (the default) and on any failed run. Invalid patterns, unresolved paths, missing Cargo projects and rust-analyzer panics map to structured errors; without the binary the tool returns `available:false` and the tests skip (#88).
+- Verified read-only against two real consumers: `four-turbo-tui` (`$a.set_style($b, $c)` → 35 matches) and `four-sixel-lab` (`$a.update($b)` → 37 matches), both with zero unlocated matches (#88).
+
+### Changed
+- Tool count 35 → 36; the `rust` module registers `rust_ssr` alongside `rename_symbol` (#88).
+- `ModuleToolsContext` forwards the plugin logger to module tool factories, so `rust_ssr` logs through the `_client?.app?.log()` path (#88).
+
 ## [0.15.0] - 2026-11-28
 
 ### Added

@@ -20,6 +20,8 @@ import { imagelabModule } from '../../modules/imagelab';
 export interface ModuleToolsContext {
   /** All resolved active module ids (after dependency expansion). */
   modules: ModuleId[];
+  /** Plugin logger, forwarded so tools can report start/complete without console output. */
+  logger?: RegistryLogger;
 }
 
 export interface ModuleDefinition {
@@ -131,7 +133,7 @@ export async function buildToolMap(
   const merged: Record<string, ToolDefinition> = {};
 
   for (const id of ids) {
-    const tools = await MODULE_DEFINITIONS[id].tools({ modules: ids });
+    const tools = await MODULE_DEFINITIONS[id].tools({ modules: ids, logger: input.logger });
     // rename_symbol is registered by php/go/rust/typescript. Every one of them
     // builds the identical tool from the same resolved module list, so the
     // last-wins Object.assign collision is intentional and harmless.

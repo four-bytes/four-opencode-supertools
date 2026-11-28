@@ -8,7 +8,7 @@ Token-efficient supertools for opencode agents. Each tool saves significant toke
 
 ## Tools
 
-The plugin registers up to **35 tools**, grouped into selectable modules (see
+The plugin registers up to **36 tools**, grouped into selectable modules (see
 [Modules](#modules)). The default `"modules": "auto"` registers every tool that
 applies to the project — 23 for a Symfony PHP project, plus 6 Terminal Lab tools
 when a TUI is detected and 6 Image Lab tools when golden PNG snapshots are
@@ -98,6 +98,12 @@ All three call `bin/console` (`debug:container` / `debug:event-dispatcher` /
 | **`img_compose`**    | Compose 1..8 PNGs into a strip, stack or grid with labels, gaps, background and pixel scaling            |
 | **`sixel_decode`**   | Decode a bare or DCS-wrapped Sixel stream to PNG; reports bands, palette and declared raster size        |
 | **`contrast_check`** | WCAG 2.x contrast ratios for colour pairs and skin/theme JSON keys, with AA/AAA and large-text flags     |
+
+### Rust SSR (1)
+
+| Tool           | Description                                                                                              |
+| -------------- | -------------------------------------------------------------------------------------------------------- |
+| **`rust_ssr`** | Type-aware structural search/replace via rust-analyzer: `path:line` matches, dry-run diff summary         |
 
 ### AST / Refactoring (4)
 
@@ -664,6 +670,60 @@ tree-sitter.
 - `maxFiles` (number, optional) — Cap on scanned PHP files, default `500`
 - `preview` (boolean, optional) — Report changes without writing, default `false`
 
+### `rust_ssr`
+
+Type-aware structural search and replace for Rust via `rust-analyzer`, the Rust
+counterpart to `batch_edit`. Runs in the nearest Cargo project (`Cargo.toml` at or
+above `directory`) and returns compact references only, never file contents.
+
+- `mode: "search"` runs `rust-analyzer search '<pattern>'`. The CLI prints the
+  matched source text without locations, so the tool maps every match back to the
+  workspace: `path:line` plus the first line of the match (max 120 chars).
+  Location mapping is best-effort — identical snippets map to their successive
+  occurrences and `unlocated` counts anything that cannot be mapped.
+- `mode: "replace"` runs `rust-analyzer ssr '<pattern> ==>> <replacement>'`.
+  `dryRun` defaults to `true`: every `.rs` file is snapshotted (skipping `target/`,
+  dot-directories, `node_modules` and `vendor`; capped at 64 MB of Rust source),
+  rust-analyzer writes in place, the tool reports a per-file `+/−` diff summary and
+  then restores every file. Set `dryRun: false` to keep the rewrite.
+- Invalid patterns, unresolved paths, a missing Cargo project and rust-analyzer
+  panics map to `invalid-pattern`, `unresolved-pattern`, `no-project` and
+  `internal-error`; a failed run restores the snapshot, with or without `dryRun`.
+- Requires `rust-analyzer` (`rustup component add rust-analyzer`); without it the
+  tool returns `available: false`. Tests that need the binary skip when it is
+  missing.
+
+Verified read-only against two real consumers:
+
+```jsonc
+// ~/four-turbo-tui — every set_style call site
+{ "mode": "search", "pattern": "$a.set_style($b, $c)", "directory": "/home/robby/four-turbo-tui" }
+// → 35 matches, 0 unlocated, e.g.
+//   src/core/buffer.rs:459  buf.set_style(
+//   src/core/buffer.rs:503  buf.set_style(Rect::new(1, 1, 10, 10), Style::default().bg(Color::Blue))
+//   src/canvas.rs:338       self.buffer.set_style(rect, style)
+
+// ~/four-sixel-lab — every update call site
+{ "mode": "search", "pattern": "$a.update($b)", "directory": "/home/robby/four-sixel-lab" }
+// → 37 matches, 0 unlocated, e.g.
+//   crates/foursix-vga/src/test_pattern.rs:388  test.update(Duration::from_millis(500))
+//   apps/sixel-lab/src/vga_bench.rs:92          test.update(Duration::from_millis(16))
+//   apps/sixel-lab/src/bench.rs:59              demo.update(step)
+```
+
+**Parameters:**
+
+- `mode` (`search` | `replace`, optional) — Default `search`
+- `pattern` (string) — Search pattern, or a full `pattern ==>> replacement` rule
+- `replacement` (string, optional) — Replace side; required for `replace` unless
+  `pattern` already contains `==>>`
+- `dryRun` (boolean, optional) — Replace only; `true` restores the files and
+  returns the diff summary (default `true`)
+- `directory` (string, optional) — Start of the Cargo project lookup; defaults to
+  the tool context directory
+- `limit` (number, optional) — Max search matches, default `100`
+- `timeoutMs` (number, optional) — Clamped to 1000…600000
+
 ## Modules
 
 Tools are grouped into modules that are selected per project. Configure them in
@@ -683,7 +743,7 @@ Tools are grouped into modules that are selected per project. Configure them in
 | `typescript` | `rename_symbol` (via LSP; tsc/Deno support lives in `lint_file`/`run_tests`) | `tsconfig.json`, `package.json`, `deno.json(c)` |
 | `php`      | `extract_method`, `rename_symbol`, `move_class`, `change_route_path` | `composer.json`                      |
 | `go`       | `rename_symbol` (via LSP)                     | `go.mod`                               |
-| `rust`     | `rename_symbol` (via LSP)                     | `Cargo.toml`                           |
+| `rust`     | `rename_symbol` (via LSP), `rust_ssr`         | `Cargo.toml`                           |
 | `symfony`  | `symfony_service`, `symfony_events`, `twig_blocks` | `symfony/framework-bundle` in composer |
 | `doctrine` | (later issue)                                 | `doctrine/orm` in composer             |
 | `shopware` | `sw6_plugin`, `sw6_theme`                     | `shopware/core` in composer            |
