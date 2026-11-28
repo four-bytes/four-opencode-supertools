@@ -2,6 +2,17 @@
 
 All notable changes to this project. Format follows [Keep a Changelog](https://keepachangelog.com/); versions follow [SemVer](https://semver.org/).
 
+## [0.17.0] - 2026-11-28
+
+### Added
+- `lsp_diagnostics` in the `lsp` module: errors, warnings, information and hints for one file or the workspace from the project language server. Pulls `textDocument/diagnostic` within the `timeout_ms` budget and falls back to `workspace/diagnostic`, prefers pushed `publishDiagnostics` results when they arrive (rust-analyzer's rustc/check diagnostics are push-only), and adds a short push grace after a non-empty pull. `severity` is a minimum level, `max_results` caps the list, and per-severity counts cover the full filtered set. Returns `available:false` with an install hint when no server is configured or installed (#31).
+- `LspClient`: server capabilities from `initialize`, `waitUntilReady`, revision-based `waitForDiagnostics` (push), `documentDiagnostic` and `workspaceDiagnostics` helpers; the diagnostics cache keeps the LSP `code` field (#31).
+- Tests: 14 cases — mock push and pull servers, severity filters, truncation and counts, workspace mode plus file filter, unavailable paths (no `file_path`, no server, unreadable file, empty workspace, no workspace pull), and a real rust-analyzer case that skips when the binary is missing (#31).
+- Verified read-only against `four-turbo-tui` (`src/lib.rs`) and `four-sixel-lab` (`apps/sixel-lab/src/lib.rs`): rust-analyzer was resolved in both and both files are diagnostics-clean (0 findings) (#31).
+
+### Changed
+- Tool count 36 → 37; the `lsp` module registers `lsp_diagnostics` alongside `file_outline`, `lsp_hover`, `lsp_references` and `lsp_code_action` (#31).
+
 ## [0.16.0] - 2026-11-28
 
 ### Added

@@ -63,6 +63,12 @@ export interface Diagnostic {
   severity: 1 | 2 | 3 | 4;
   message: string;
   source?: string;
+  code?: string | number;
+}
+
+export interface WorkspaceDiagnosticReport {
+  uri: string;
+  diagnostics: Diagnostic[];
 }
 
 export interface LspCodeActionContext {
@@ -129,6 +135,49 @@ function normalizeCodeActions(result: unknown): LspCodeAction[] {
   return actions;
 }
 
+/** Normalise one raw `Diagnostic`; `severity` defaults to 1 (Error) per the spec. */
+function normalizeDiagnostic(raw: unknown): Diagnostic | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const value = raw as Record<string, unknown>;
+  const range = value.range as LspRange | undefined;
+  if (!range?.start || typeof range.start.line !== 'number') return null;
+  if (typeof value.message !== 'string') return null;
+
+  const rawSeverity = value.severity;
+  const severity: Diagnostic['severity'] =
+    rawSeverity === 2 || rawSeverity === 3 || rawSeverity === 4 ? rawSeverity : 1;
+
+  const diagnostic: Diagnostic = { range, severity, message: value.message };
+  if (typeof value.source === 'string') diagnostic.source = value.source;
+  if (typeof value.code === 'string' || typeof value.code === 'number') {
+    diagnostic.code = value.code;
+  }
+  return diagnostic;
+}
+
+function normalizeDiagnostics(raw: unknown): Diagnostic[] {
+  if (!Array.isArray(raw)) return [];
+  const diagnostics: Diagnostic[] = [];
+  for (const entry of raw) {
+    const diagnostic = normalizeDiagnostic(entry);
+    if (diagnostic) diagnostics.push(diagnostic);
+  }
+  return diagnostics;
+}
+
+/**
+ * Normalise a `textDocument/diagnostic` result: `{ kind: "full", items }`,
+ * a bare array, or `null` for unsupported/`unchanged` reports.
+ */
+function normalizeDiagnosticReport(raw: unknown): Diagnostic[] | null {
+  if (Array.isArray(raw)) return normalizeDiagnostics(raw);
+  if (!raw || typeof raw !== 'object') return null;
+  const value = raw as Record<string, unknown>;
+  if (value.kind === 'unchanged') return null;
+  if ('items' in value) return normalizeDiagnostics(value.items);
+  return null;
+}
+
 interface PendingRequest {
   resolve: (value: unknown) => void;
   reject: (reason: Error) => void;
@@ -154,6 +203,9 @@ export class LspClient {
   private pending = new Map<number | string, PendingRequest>();
   private diagnosticsCache = new Map<string, Diagnostic[]>();
   private pendingApplyEdits: LspWorkspaceEdit[] = [];
+  private diagnosticsRevision = new Map<string, number>();
+  private diagnosticsWaiters = new Map<string, Set<() => void>>();
+  private serverCapabilities: Record<string, unknown> | null = null;
   private buffer = '';
   private readLoopRunning = false;
   private shutdownRequested = false;
@@ -178,6 +230,7 @@ export class LspClient {
       this.readLoopRunning = false;
       this.shutdownRequested = false;
       logDebugEvent('lsp.spawn.ok', { command: serverCommand[0], pid: this.proc.pid });
+      this.serverCapabilities = null;
 
       // Begin async LSP handshake (initialize + initialized) — non-blocking
       this._startInit(opts?.rootUri);
@@ -205,6 +258,11 @@ export class LspClient {
   /** Await this before sending requests to guarantee the LSP handshake is done. */
   private async _ensureInitialized(): Promise<void> {
     if (this._initPromise) await this._initPromise;
+  }
+
+  /** Public handshake barrier — capabilities are populated once this resolves. */
+  async waitUntilReady(): Promise<void> {
+    await this._ensureInitialized();
   }
 
   /**
@@ -259,6 +317,12 @@ export class LspClient {
 
     try {
       const result = await this.request<unknown>('initialize', params, timeout);
+      if (result && typeof result === 'object') {
+        const capabilities = (result as Record<string, unknown>).capabilities;
+        if (capabilities && typeof capabilities === 'object' && !Array.isArray(capabilities)) {
+          this.serverCapabilities = capabilities as Record<string, unknown>;
+        }
+      }
       logDebugEvent('lsp.initialize.ok', { rootUri });
       return result;
     } catch (err: unknown) {
@@ -516,6 +580,106 @@ export class LspClient {
     return this.diagnosticsCache.get(uri) ?? [];
   }
 
+  /** Number of `publishDiagnostics` notifications received for a URI. */
+  getDiagnosticsRevision(uri: string): number {
+    return this.diagnosticsRevision.get(uri) ?? 0;
+  }
+
+  /** Server capabilities from the initialize response (null before the handshake). */
+  get capabilities(): Record<string, unknown> | null {
+    return this.serverCapabilities;
+  }
+
+  /**
+   * Wait for the next `publishDiagnostics` notification for a URI (push
+   * diagnostics). Resolves immediately when the cache already advanced past
+   * `since`, otherwise with the cache at timeout.
+   */
+  waitForDiagnostics(uri: string, timeout = 10000, since = 0): Promise<Diagnostic[]> {
+    if (!this.proc || this.getDiagnosticsRevision(uri) > since) {
+      return Promise.resolve(this.getDiagnostics(uri));
+    }
+
+    return new Promise<Diagnostic[]>((resolvePromise) => {
+      let done = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+
+      const finish = (): void => {
+        if (done) return;
+        done = true;
+        if (timer) clearTimeout(timer);
+        const waiters = this.diagnosticsWaiters.get(uri);
+        if (waiters) {
+          waiters.delete(finish);
+          if (waiters.size === 0) this.diagnosticsWaiters.delete(uri);
+        }
+        resolvePromise(this.getDiagnostics(uri));
+      };
+
+      timer = setTimeout(finish, timeout);
+      (timer as { unref?: () => void }).unref?.();
+
+      let waiters = this.diagnosticsWaiters.get(uri);
+      if (!waiters) {
+        waiters = new Set();
+        this.diagnosticsWaiters.set(uri, waiters);
+      }
+      waiters.add(finish);
+    });
+  }
+
+  /**
+   * Pull diagnostics (`textDocument/diagnostic`, LSP 3.17).
+   * Returns null when the server does not support pull diagnostics or errors.
+   */
+  async documentDiagnostic(uri: string, timeout = 15000): Promise<Diagnostic[] | null> {
+    if (!this.proc) return null;
+    await this._ensureInitialized();
+
+    try {
+      const result = await this.request<unknown>(
+        'textDocument/diagnostic',
+        { textDocument: { uri } },
+        timeout
+      );
+      return normalizeDiagnosticReport(result);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Pull workspace diagnostics (`workspace/diagnostic`, LSP 3.17).
+   * Returns null when unsupported; `unchanged` reports are skipped.
+   */
+  async workspaceDiagnostics(timeout = 20000): Promise<WorkspaceDiagnosticReport[] | null> {
+    if (!this.proc) return null;
+    await this._ensureInitialized();
+
+    try {
+      const result = await this.request<unknown>(
+        'workspace/diagnostic',
+        { previousResultIds: [] },
+        timeout
+      );
+      if (!result || typeof result !== 'object') return null;
+      const items = (result as Record<string, unknown>).items;
+      if (!Array.isArray(items)) return null;
+
+      const reports: WorkspaceDiagnosticReport[] = [];
+      for (const entry of items) {
+        if (!entry || typeof entry !== 'object') continue;
+        const value = entry as Record<string, unknown>;
+        if (typeof value.uri !== 'string') continue;
+        if (value.kind === 'unchanged') continue;
+        reports.push({ uri: value.uri, diagnostics: normalizeDiagnostics(value.items) });
+      }
+      return reports;
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * Request document symbols.
    * Returns empty array on timeout/error.
@@ -578,6 +742,7 @@ export class LspClient {
     this.proc = null;
     this._initPromise = null;
     logDebugEvent('lsp.shutdown', {});
+    this.serverCapabilities = null;
   }
 
   /** Check if the client has an active process. */
@@ -707,6 +872,7 @@ export class LspClient {
       // Clear lifecycle state so isRunning reflects reality
       this.proc = null;
       this._initPromise = null;
+      this.serverCapabilities = null;
     }
   }
 
@@ -830,15 +996,12 @@ export class LspClient {
           }>;
         };
         if (p?.uri) {
-          this.diagnosticsCache.set(
-            p.uri,
-            (p.diagnostics ?? []).map((d) => ({
-              range: d.range,
-              severity: d.severity ?? 1,
-              message: d.message,
-              source: d.source,
-            }))
-          );
+          this.diagnosticsCache.set(p.uri, normalizeDiagnostics(p.diagnostics));
+          this.diagnosticsRevision.set(p.uri, this.getDiagnosticsRevision(p.uri) + 1);
+          const waiters = this.diagnosticsWaiters.get(p.uri);
+          if (waiters) {
+            for (const notify of [...waiters]) notify();
+          }
         }
         break;
       }

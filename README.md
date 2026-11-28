@@ -8,9 +8,9 @@ Token-efficient supertools for opencode agents. Each tool saves significant toke
 
 ## Tools
 
-The plugin registers up to **36 tools**, grouped into selectable modules (see
+The plugin registers up to **37 tools**, grouped into selectable modules (see
 [Modules](#modules)). The default `"modules": "auto"` registers every tool that
-applies to the project — 23 for a Symfony PHP project, plus 6 Terminal Lab tools
+applies to the project — 22 for a Symfony PHP project, plus 6 Terminal Lab tools
 when a TUI is detected and 6 Image Lab tools when golden PNG snapshots are
 detected (or via explicit `"modules": ["imagelab"]`). This table mirrors the
 authoritative tool stack in [AGENTS.md](AGENTS.md).
@@ -45,7 +45,7 @@ authoritative tool stack in [AGENTS.md](AGENTS.md).
 | ------------------ | -------------------------------------------------- |
 | **`sonar_search`** | Perplexity Sonar web search — answer + citations   |
 
-### LSP / Structure (4)
+### LSP / Structure (5)
 
 | Tool                  | Token Savings | Description                                                                  |
 | --------------------- | ------------- | ---------------------------------------------------------------------------- |
@@ -53,6 +53,7 @@ authoritative tool stack in [AGENTS.md](AGENTS.md).
 | **`lsp_hover`**       | ~95%          | Type info and documentation for a symbol at a position                       |
 | **`lsp_references`**  | ~90%          | Find all references to a symbol at a position                                 |
 | **`lsp_code_action`** | ~85%          | List/apply code actions for a range (extract, stub methods, organize imports) |
+| **`lsp_diagnostics`** | ~90%          | Errors/warnings/info/hints for a file or the workspace, filterable and capped |
 
 The LSP registry resolves each server's project root from markers (nearest `tsconfig.json`/`package.json`, `deno.json(c)`, `go.work` before `go.mod`, `composer.json`, and the outermost Cargo `[workspace]`), pools one client per server and canonical root, and shuts idle clients down after 10 minutes. Deno projects use `deno lsp`; `.supertools.json` accepts `lsp.servers` overrides and `lsp.idleTimeoutMs` (negative disables idle shutdown).
 
@@ -191,6 +192,51 @@ appended.
 - `path` (string) — File to outline (absolute or relative to the project directory)
 - `paths` (string[], optional) — Additional files to outline in the same call (batch)
 - `max_depth` (number, optional) — Maximum nesting depth to include (default: `2`)
+
+### `lsp_diagnostics`
+
+Return diagnostics for one file or the workspace from the project's language
+server (rust-analyzer, tsserver, gopls, …). Each entry is compact — relative
+`path:line:col`, severity, source/code, message — and never contains file bodies.
+By default only errors are returned; `severity` is a **minimum** level
+(`warning` includes errors, `all` includes everything). Counts per severity
+always describe the full filtered set, while `diagnostics` is capped by
+`max_results` (`truncated` plus a `hint` report the remainder).
+
+The tool opens the file (required for pull diagnostics), then polls
+`textDocument/diagnostic` within the `timeout_ms` budget because servers may
+answer an empty report before analysis completes (rust-analyzer does). Pushed
+`publishDiagnostics` results win when they arrive — rust-analyzer's rustc/check
+diagnostics are push-only — and a non-empty pull is followed by a short 500 ms
+push grace so richer results are not lost. Workspace mode uses
+`workspace/diagnostic`; when the server does not support it (rust-analyzer
+advertises `workspaceDiagnostics: false`) the tool falls back to diagnostics
+already published for open documents and says so in `hint`.
+
+```jsonc
+{ "file_path": "src/main.rs", "severity": "all", "max_results": 20 }
+// → {"available":true,"scope":"file","server":"rust-analyzer",
+//    "count":2,"errors":2,"warnings":0,"infos":0,"hints":0,
+//    "diagnostics":[
+//      {"line":2,"character":13,"severity":"error",
+//       "message":"Syntax Error: expected expression",
+//       "source":"rust-analyzer","code":"syntax-error"}],
+//    "truncated":false}
+
+{ "workspace": true, "severity": "warning", "file_path": "src/lib.rs" }
+```
+
+Verified read-only against four-turbo-tui (`src/lib.rs`) and four-sixel-lab
+(`apps/sixel-lab/src/lib.rs`): rust-analyzer was resolved and both files are
+diagnostics-clean (0 findings).
+
+**Parameters:** `file_path` (string, optional — required unless `workspace` is
+true; narrows workspace mode to one file), `workspace` (boolean, default `false`),
+`severity` (`error` default | `warning` | `information` | `hint`/`all`; numeric
+1–4 accepted), `max_results` (number, default 100, max 1000), `timeout_ms`
+(number, default 10000, clamped 1000–120000), `directory` (string, optional).
+Without a configured or installed server the tool returns `available: false`
+with a hint instead of failing.
 
 ### `symfony_service`
 
@@ -739,7 +785,7 @@ Tools are grouped into modules that are selected per project. Configure them in
 | ---------- | --------------------------------------------- | -------------------------------------- |
 | `core`     | 9 file-editing and meta tools                 | always on                              |
 | `search`   | `sonar_search`                                | always on in auto mode                 |
-| `lsp`      | `file_outline`, `lsp_hover`, `lsp_references`, `lsp_code_action` | always on in auto mode |
+| `lsp`      | `file_outline`, `lsp_hover`, `lsp_references`, `lsp_code_action`, `lsp_diagnostics` | always on in auto mode |
 | `typescript` | `rename_symbol` (via LSP; tsc/Deno support lives in `lint_file`/`run_tests`) | `tsconfig.json`, `package.json`, `deno.json(c)` |
 | `php`      | `extract_method`, `rename_symbol`, `move_class`, `change_route_path` | `composer.json`                      |
 | `go`       | `rename_symbol` (via LSP)                     | `go.mod`                               |

@@ -230,9 +230,9 @@ See [meta-repo ROADMAP.md — Wave G](https://github.com/four-bytes/four-opencod
 | ----------------- | ---------------------------------------- | ----------- |
 | `lsp_hover`       | Get type info / documentation for symbol | 🚧 WIP     |
 | `lsp_references`  | Find all references to symbol            | 🚧 In PR   |
-| `lsp_diagnostics` | Get diagnostics for file/project         | 🚧 WIP     |
+| `lsp_diagnostics` | Get diagnostics for file/project         | ✅ DONE (#31) |
 
-**Note:** All S6 tools depend on the `LspClient` library (`src/lib/lsp-client.ts`) and `LspRegistry` (`src/lib/lsp-registry.ts`). The shared lib is in PR #29 (feat/28-lsp-client merged). References tool in PR #33. Hover + diagnostics pending PR.
+**Note:** All S6 tools depend on the `LspClient` library (`src/lib/lsp-client.ts`) and `LspRegistry` (`src/lib/lsp-registry.ts`). The shared lib is in PR #29 (feat/28-lsp-client merged), references in PR #33; hover is still pending, diagnostics shipped in #31.
 
 ---
 
