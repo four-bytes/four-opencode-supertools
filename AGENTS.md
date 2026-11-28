@@ -9,7 +9,7 @@
 - Lint: `bun run lint` (`eslint src/ tests/`)
 - Test: `bun test`
 
-## Tool Stack (36 tools, grouped into modules)
+## Tool Stack (37 tools, grouped into modules)
 Module bundles: `core` (editing/meta), `search`, `lsp`, `php` (AST), plus `typescript` (requires `lsp`; tsc/Deno lint/check/test), `go`, `rust`, `symfony`, `shopware`, `termlab` (terminal lab; tmux oracle, needs tmux for `term_run`/`trace_replay`/the `tmux` width model), `imagelab` (image lab; pure-TS PNG diff/sampling/compose, Sixel decode, WCAG contrast; opt-in unless golden PNG snapshots exist; no dependency on termlab/core); `doctrine` is reserved for a later issue. See `src/lib/modules/` and `src/modules/`.
 
 ### File Editing (4 tools)
@@ -30,11 +30,12 @@ Module bundles: `core` (editing/meta), `search`, `lsp`, `php` (AST), plus `types
 ### Search (1 tool)
 - `sonar_search` — Perplexity Sonar web search (sonar fast default / sonar-pro opt-in). Returns answer + citations.
 
-### LSP / Structure (4 tools)
+### LSP / Structure (5 tools)
 - `lsp_references` — find all references to a symbol via LSP. Saves ~90% tokens vs grep + tracing
 - `lsp_hover` — type info + docs for a symbol via LSP. Saves ~95% tokens vs reading source
 - `file_outline` — structure-only outline (symbols + line numbers) via LSP, regex fallback. Never returns file contents. Saves ~95% tokens
 - `lsp_code_action` — list/apply server-side code actions for a range (extract function, stub interface methods, fill match arms, organize imports). Language-agnostic; `mode: apply` selects by `index`, exact `title` or exact `kind`, `dryRun` previews
+- `lsp_diagnostics` — errors/warnings/information/hints for a file or the workspace. Pull (`textDocument/diagnostic`, `workspace/diagnostic`) plus pushed `publishDiagnostics`; `severity` is a minimum level, `max_results` caps the list, counts per severity cover the full filtered set. Returns `available:false` with an install hint when no server is configured/installed
 
 The LSP registry pools one client per (server, canonical project root), resolves roots from markers (tsconfig/package.json, deno.json(c), go.work/go.mod, composer.json, outermost Cargo `[workspace]`), and shuts idle clients down after 10 min (`lsp.idleTimeoutMs`, negative disables). Deno projects select `deno lsp`.
 
@@ -82,7 +83,7 @@ Pure TypeScript (`node:zlib` PNG codec, no new dependency), 16M-pixel cap, image
 - Tools: `src/tools/` — one file per tool, all use `tool()` from `@opencode-ai/plugin`
 - Lib: `src/lib/` — diff-parse.ts, debug-logger.ts, php-parser.ts (shared tree-sitter setup), rust-ssr.ts (rust-analyzer runner, search-match location mapping, `.rs` snapshots and dry-run restore), `twig/` (tolerant Twig scanner, loader/template resolver, block chain), `shopware/` (plugin load order, theme inheritance/view chain, plugin report/lifecycle), `termlab/` (trace parser, tmux oracle, SGR screen model, width models, checksum), `imagelab/` (PNG codec, raster/colour helpers, diff/regions, compose + 5x7 label font, Sixel decoder, palette sampling, WCAG contrast, golden-snapshot detection)
 - Framework: `src/lib/framework/` — Symfony/Shopware detection, `bin/console` runner, and `.supertools.json` config
-- Tests: `tests/` — 810 tests, bun-native
+- Tests: `tests/` — 826 tests, bun-native
 
 ## Dependencies
 - `@opencode-ai/plugin` 1.15.13 (exact pin)
