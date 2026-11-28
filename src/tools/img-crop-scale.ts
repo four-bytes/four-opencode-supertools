@@ -74,7 +74,10 @@ export const imgCropScaleTool = tool({
       };
       assertRectWithin(image, rect, 'crop region');
 
-      const cropped = cropImage(image, rect);
+      const coversFullImage =
+        rect.x === 0 && rect.y === 0 && rect.width === image.width && rect.height === image.height;
+      // Avoid duplicating the whole raster for a no-op crop at the pixel limit.
+      const cropped = coversFullImage ? image : cropImage(image, rect);
       const scale = args.scale ?? 1;
       const result = scale === 1 ? cropped : scaleNearest(cropped, scale);
       const target = args.output ?? defaultOutputPath(base, args.path, '.crop');

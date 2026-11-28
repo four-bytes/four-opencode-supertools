@@ -423,9 +423,10 @@ changed when the maximum absolute per-channel delta (R, G, B and alpha) exceeds
 image dimmed by `dim`. Changed pixels are grouped into 4-connected regions
 (largest first), capped by `maxRegions`; `regionsTotal` and `truncated` report
 when more were found. When the sizes differ the canvas is the bounding maximum
-of both; pixels outside an input are treated as transparent for the delta
-computation and painted opaque black in the diff image (`sizeMismatch` is
-reported). `sideBySide` additionally writes a horizontal A│B│DIFF composite
+of both and pixels outside an input are treated as transparent for the delta
+computation: an extra pixel present only in B counts as changed and is painted
+`highlight`, while a pixel present only in A that compares unchanged is painted
+opaque black (`sizeMismatch` is reported). `sideBySide` additionally writes a horizontal A│B│DIFF composite
 (gap 8, labels default `A`, `B`, `DIFF`).
 
 **Parameters:** `a`, `b` (string, PNG paths — required), `output` (string,
@@ -453,7 +454,8 @@ bucketed by 5 bits per channel and averaged per bucket.
 
 **Parameters:** `path` (string, required), `points` (array of `{x, y, label?}`,
 max 256, optional), `regions` (array of `{x, y, width, height, label?}`, max 32,
-optional), `palette` (object — `colors` 1…32, default 8, optional `region`;
+optional — combined area capped at 16M pixels), `palette` (object — `colors`
+1…32, default 8, optional `region`;
 defaults to the whole image), `dominant` (number 1…16, default 5 — dominant
 colours per region), `directory` (string, optional). At least one of `points`,
 `regions`, `palette` is required.
@@ -484,15 +486,18 @@ defaults to the whole image), `scale` (number, integer 1…32, default 1), `outp
 Compose 1..8 PNG images into a horizontal strip, vertical stack or grid, with
 optional labels above each panel, a gap, background colour and integer
 nearest-neighbour scaling of every panel. Labels use a built-in 5x7 uppercase
-font (unsupported characters render as `?`) and reserve `labelHeight` pixels
-above their panel (only when at least one label is set). Grid columns default to
+font (unsupported characters render as `?`), are capped at 64 characters and are
+clipped to their own panel; they reserve at least `2 + 7 * labelScale` pixels
+above the panel (only when at least one label is set). Grid columns default to
 `ceil(sqrt(count))`. Output defaults to `imagelab-compose.png` in the base
 directory.
 
-**Parameters:** `inputs` (array of `{path, label?}`, 1…8 — required), `layout`
-(`horizontal` | `vertical` | `grid`, default `horizontal`), `columns` (number
+**Parameters:** `inputs` (array of `{path, label?}`, 1…8 — required; labels max
+64 characters), `layout` (`horizontal` | `vertical` | `grid`, default
+`horizontal`), `columns` (number
 1…8, default `ceil(sqrt(count))`), `gap` (number 0…128, default 8), `background`
-(string, default `#101010`), `labelHeight` (number 0…64, default 12),
+(string, default `#101010`), `labelHeight` (number 0…64, default 12 — raised to
+at least `2 + 7 * labelScale` when labels are present),
 `labelScale` (number 1…4, default 1), `scale` (number 1…16, default 1), `output`
 (string, optional), `directory` (string, optional).
 
@@ -509,7 +514,7 @@ definitions with RGB (`Pu=2`, percentages) and HLS (`Pu=1`), `!` repeats, `$`
 (return to the band start) and `-` (next band) controls, and `"` raster
 attributes — the declared raster size is reported as `declared`, and the canvas
 is the maximum of painted and declared size. Undefined colour registers render
-black. Reports `size`, `bands` (height/6), `palette` (register index plus
+black. Reports `size`, `bands` (`ceil(height/6)`), `palette` (register index plus
 r/g/b/hex) and `coloursUsed`.
 
 **Parameters:** `path`/`data` (string — exactly one required), `output` (string,

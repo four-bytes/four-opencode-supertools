@@ -88,4 +88,27 @@ describe('decodeSixel', () => {
     expect(getPixel(result.image, 0, 0)).toEqual({ r: 255, g: 0, b: 0, a: 255 });
     expect(result.palette).toContainEqual({ index: 1, r: 255, g: 0, b: 0, hex: '#ff0000' });
   });
+
+  it('does not count a register used only by zero-bit sixels', () => {
+    const result = decodeSixel('#0;2;0;0;0#1;2;100;0;0#1@#0?');
+    expect(result.coloursUsed).toBe(1);
+    expect(result.palette.map((entry) => entry.index)).toEqual([0, 1]);
+  });
+
+  it('treats zero and omitted repeat counts as a single repetition', () => {
+    const zero = decodeSixel('#1;2;100;0;0#1!0@');
+    const omitted = decodeSixel('#1;2;100;0;0#1!@');
+    for (const result of [zero, omitted]) {
+      expect(result.width).toBe(1);
+      expect(result.height).toBe(1);
+      expect(getPixel(result.image, 0, 0)).toEqual({ r: 255, g: 0, b: 0, a: 255 });
+    }
+  });
+
+  it('rejects an oversized repeat before expanding it', () => {
+    expect(() => decodeSixel('#1;2;100;0;0#1!999999999999999999@')).toThrow(/maximum/);
+    expect(() => decodeSixel('#1;2;100;0;0#1!999999999999999999@', { maxPixels: 10 })).toThrow(
+      /maximum/
+    );
+  });
 });

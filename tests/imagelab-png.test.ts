@@ -80,6 +80,27 @@ function buildPng(spec: PngSpec): Uint8Array {
   return concatBytes(parts);
 }
 
+/** Build a PNG with raw IDAT bytes so tests can bypass deflation. */
+function buildPngWithRawIdat(
+  width: number,
+  height: number,
+  bitDepth: number,
+  colourType: number,
+  idat: Uint8Array
+): Uint8Array {
+  const ihdr = new Uint8Array(13);
+  ihdr.set(be32(width), 0);
+  ihdr.set(be32(height), 4);
+  ihdr[8] = bitDepth;
+  ihdr[9] = colourType;
+  return concatBytes([
+    PNG_SIGNATURE,
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', idat),
+    pngChunk('IEND', new Uint8Array(0)),
+  ]);
+}
+
 describe('png codec', () => {
   it('round-trips RGBA data exactly', () => {
     const image = createImage(3, 2);
@@ -209,5 +230,56 @@ describe('png codec', () => {
       scanlines: [0, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc],
     });
     expect(getPixel(decodePng(bytes), 0, 0)).toEqual({ r: 0x12, g: 0x56, b: 0x9a, a: 255 });
+  });
+
+  it('rejects oversized dimensions before inflating the IDAT stream', () => {
+    const bytes = buildPngWithRawIdat(20000, 20000, 8, 6, new Uint8Array([1, 2, 3, 4]));
+    // The IDAT payload is invalid deflate; the size check must fire first.
+    expect(() => decodePng(bytes)).toThrow(/exceeds the maximum/);
+  });
+
+  it('caps inflation to the expected scanline length', () => {
+    const bytes = buildPng({
+      width: 2,
+      height: 1,
+      bitDepth: 8,
+      colourType: 6,
+      scanlines: Array(100).fill(0),
+    });
+    expect(() => decodePng(bytes)).toThrow(/failed to inflate/);
+  });
+
+  it('rejects palette indices outside the PLTE table', () => {
+    const eightBit = buildPng({
+      width: 1,
+      height: 1,
+      bitDepth: 8,
+      colourType: 3,
+      scanlines: [0, 5],
+      palette: [10, 20, 30],
+    });
+    expect(() => decodePng(eightBit)).toThrow(/palette index 5 is out of range/);
+
+    const packed = buildPng({
+      width: 1,
+      height: 1,
+      bitDepth: 1,
+      colourType: 3,
+      scanlines: [0, 0x80],
+      palette: [10, 20, 30],
+    });
+    expect(() => decodePng(packed)).toThrow(/palette index 1 is out of range/);
+  });
+
+  it('rejects encode dimensions above the pixel cap before allocating', () => {
+    expect(() => encodePng({ width: 5000, height: 5000, data: new Uint8Array(0) })).toThrow(
+      /exceeds the maximum/
+    );
+  });
+
+  it('rejects non-integer encode dimensions', () => {
+    expect(() => encodePng({ width: 1.5, height: 1, data: new Uint8Array(6) })).toThrow(
+      /invalid image size/
+    );
   });
 });

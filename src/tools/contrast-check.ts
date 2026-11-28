@@ -113,10 +113,10 @@ export const contrastCheckTool = tool({
         metadata: { total: entries.length, failed },
       };
     } catch (error) {
-      return failure(
-        errorMessage(error),
-        'Check that the skin file is valid JSON and every colour is a valid hex/rgba value.'
-      );
+      const hint = hasSkin
+        ? 'Check that the skin file is valid JSON and every colour is a valid hex, rgb()/rgba() or supported named colour.'
+        : 'Check that every colour is a valid hex, rgb()/rgba() or supported named colour.';
+      return failure(errorMessage(error), hint);
     }
   },
 });

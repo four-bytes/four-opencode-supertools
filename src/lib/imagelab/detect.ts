@@ -29,7 +29,9 @@ const MAX_DIRECTORIES = 200;
 const MAX_DEPTH = 3;
 
 export function hasGoldenSnapshots(root: string): boolean {
-  const queue: Array<{ directory: string; depth: number }> = [{ directory: root, depth: 0 }];
+  const queue: Array<{ directory: string; depth: number; inSnapshotTree: boolean }> = [
+    { directory: root, depth: 0, inSnapshotTree: false },
+  ];
   let processed = 0;
 
   while (queue.length > 0 && processed < MAX_DIRECTORIES) {
@@ -44,7 +46,8 @@ export function hasGoldenSnapshots(root: string): boolean {
     } catch {
       continue;
     }
-    const isSnapshotDirectory = SNAPSHOT_DIRECTORIES.has(basename(current.directory).toLowerCase());
+    const inSnapshotTree =
+      current.inSnapshotTree || SNAPSHOT_DIRECTORIES.has(basename(current.directory).toLowerCase());
 
     for (const entry of entries) {
       const name = entry.name;
@@ -52,7 +55,7 @@ export function hasGoldenSnapshots(root: string): boolean {
         if (GOLDEN_FILE.test(name)) {
           return true;
         }
-        if (isSnapshotDirectory && name.toLowerCase().endsWith('.png')) {
+        if (inSnapshotTree && name.toLowerCase().endsWith('.png')) {
           return true;
         }
         continue;
@@ -70,7 +73,11 @@ export function hasGoldenSnapshots(root: string): boolean {
       if (SKIP_DIRECTORIES.has(lower)) {
         continue;
       }
-      queue.push({ directory: join(current.directory, name), depth: current.depth + 1 });
+      queue.push({
+        directory: join(current.directory, name),
+        depth: current.depth + 1,
+        inSnapshotTree,
+      });
     }
   }
 

@@ -29,6 +29,15 @@ describe('contrastEntry', () => {
     expect(entry.ratio).toBeLessThan(21);
     expect(entry.ratio).toBeGreaterThan(1);
   });
+
+  it('keeps the raw ratio instead of rounding before the pass flags', () => {
+    const entry = contrastEntry({ foreground: '#777777', background: '#ffffff' });
+    expect(entry.ratio).toBeCloseTo(4.48, 2);
+    // Rounding to two decimals would hide the precision the flags are computed from.
+    expect(entry.ratio).not.toBe(4.48);
+    expect(entry.aa).toBe(entry.ratio >= 4.5);
+    expect(entry.largeTextAaa).toBe(entry.ratio >= 4.5);
+  });
 });
 
 describe('collectSkinPairs', () => {
@@ -75,5 +84,29 @@ describe('collectSkinPairs', () => {
     expect(collectSkinPairs('nope', '#ffffff')).toEqual([]);
     expect(collectSkinPairs(null, '#ffffff')).toEqual([]);
     expect(collectSkinPairs([1, true, null, { fg: 5 }], '#ffffff')).toEqual([]);
+  });
+
+  it('truncates very long keys while marking the truncation', () => {
+    const longKey = 'k'.repeat(5000);
+    const pairs = collectSkinPairs({ [longKey]: { fg: '#ffffff' } }, '#000000');
+
+    expect(pairs).toHaveLength(1);
+    const label = pairs[0].label as string;
+    expect(label.length).toBeLessThan(120);
+    expect(label).toContain('…');
+    expect(label.endsWith('.fg')).toBe(true);
+  });
+
+  it('caps the total label length for deeply nested paths', () => {
+    let node: Record<string, unknown> = { fg: '#ffffff' };
+    for (let depth = 0; depth < 8; depth++) {
+      node = { ['segment'.repeat(10)]: node };
+    }
+    const pairs = collectSkinPairs(node, '#000000');
+
+    expect(pairs).toHaveLength(1);
+    const label = pairs[0].label as string;
+    expect(label.length).toBeLessThanOrEqual(201);
+    expect(label.endsWith('…')).toBe(true);
   });
 });

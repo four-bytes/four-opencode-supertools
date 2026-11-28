@@ -4,7 +4,7 @@
 import { inflateSync, deflateSync } from 'node:zlib';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { createImage, setPixel, type RasterImage } from './image.ts';
+import { createImage, assertImageSize, setPixel, type RasterImage } from './image.ts';
 
 export interface PngInfo {
   width: number;
@@ -257,6 +257,7 @@ export function decodePng(bytes: Uint8Array): RasterImage {
   }
   validateHeader(header);
   const { width, height, bitDepth, colourType } = header;
+  assertImageSize(width, height);
 
   if (colourType === 3 && !palette) {
     throw new Error('PNG colour type 3 requires a PLTE chunk');
@@ -265,16 +266,16 @@ export function decodePng(bytes: Uint8Array): RasterImage {
     throw new Error('PNG contains no IDAT data');
   }
 
-  let raw: Uint8Array;
-  try {
-    raw = inflateSync(concat(idatParts));
-  } catch {
-    throw new Error('failed to inflate PNG IDAT data');
-  }
-
   const samples = samplesPerPixel(colourType);
   const rowBytes = Math.ceil((width * samples * bitDepth) / 8);
   const expectedLength = height * (rowBytes + 1);
+
+  let raw: Uint8Array;
+  try {
+    raw = inflateSync(concat(idatParts), { maxOutputLength: expectedLength });
+  } catch {
+    throw new Error('failed to inflate PNG IDAT data');
+  }
   if (raw.length < expectedLength) {
     throw new Error('truncated PNG image data');
   }
@@ -389,13 +390,17 @@ export function decodePng(bytes: Uint8Array): RasterImage {
             a = 0;
           }
         } else if (colourType === 3) {
+          if (!palette) {
+            throw new Error('PNG colour type 3 requires a PLTE chunk');
+          }
           const index = row[base];
           const p = index * 3;
-          if (palette && p + 2 < palette.length) {
-            r = palette[p];
-            g = palette[p + 1];
-            b = palette[p + 2];
+          if (p + 2 >= palette.length) {
+            throw new Error(`PNG palette index ${index} is out of range`);
           }
+          r = palette[p];
+          g = palette[p + 1];
+          b = palette[p + 2];
           a = transparency && index < transparency.length ? transparency[index] : 255;
         } else if (colourType === 4) {
           r = g = b = row[base];
@@ -415,12 +420,16 @@ export function decodePng(bytes: Uint8Array): RasterImage {
             a = 0;
           }
         } else if (colourType === 3) {
-          const p = sample * 3;
-          if (palette && p + 2 < palette.length) {
-            r = palette[p];
-            g = palette[p + 1];
-            b = palette[p + 2];
+          if (!palette) {
+            throw new Error('PNG colour type 3 requires a PLTE chunk');
           }
+          const p = sample * 3;
+          if (p + 2 >= palette.length) {
+            throw new Error(`PNG palette index ${sample} is out of range`);
+          }
+          r = palette[p];
+          g = palette[p + 1];
+          b = palette[p + 2];
           a = transparency && sample < transparency.length ? transparency[sample] : 255;
         }
       }
@@ -444,6 +453,7 @@ function makeChunk(type: string, data: Uint8Array): Uint8Array {
 }
 
 export function encodePng(image: RasterImage): Uint8Array {
+  assertImageSize(image.width, image.height);
   if (image.data.length !== image.width * image.height * 4) {
     throw new Error('image data length does not match its dimensions');
   }

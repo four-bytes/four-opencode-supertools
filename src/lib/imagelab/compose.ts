@@ -44,6 +44,18 @@ export interface ComposeResult {
   columns: number;
 }
 
+const LABEL_GLYPH_HEIGHT = 7;
+const LABEL_PADDING = 2;
+const MAX_LABEL_LENGTH = 64;
+
+function clipLabelLength(label: string): string {
+  const chars = [...label];
+  if (chars.length <= MAX_LABEL_LENGTH) {
+    return label;
+  }
+  return chars.slice(0, MAX_LABEL_LENGTH).join('');
+}
+
 export function composeImages(panels: ComposePanel[], options: ComposeOptions = {}): ComposeResult {
   if (panels.length === 0) {
     throw new Error('composeImages requires at least one panel');
@@ -57,8 +69,15 @@ export function composeImages(panels: ComposePanel[], options: ComposeOptions = 
   if (!Number.isInteger(scale) || scale < 1) {
     throw new Error(`compose scale must be an integer >= 1, got ${scale}`);
   }
+  if (!Number.isInteger(labelScale) || labelScale < 1) {
+    throw new Error(`compose labelScale must be an integer >= 1, got ${labelScale}`);
+  }
   const hasLabels = panels.some((panel) => typeof panel.label === 'string');
-  const labelHeight = hasLabels ? Math.max(0, Math.floor(options.labelHeight ?? 12)) : 0;
+  const requestedLabelHeight = Math.max(0, Math.floor(options.labelHeight ?? 12));
+  // A scaled glyph occupies `LABEL_GLYPH_HEIGHT * labelScale` rows below `LABEL_PADDING`,
+  // so the band must be at least that tall or the panel blit would overwrite the text.
+  const minimumLabelHeight = LABEL_PADDING + LABEL_GLYPH_HEIGHT * labelScale;
+  const labelHeight = hasLabels ? Math.max(requestedLabelHeight, minimumLabelHeight) : 0;
 
   const scaled = panels.map((panel) =>
     scale === 1 ? panel.image : scaleNearest(panel.image, scale)
@@ -129,7 +148,18 @@ export function composeImages(panels: ComposePanel[], options: ComposeOptions = 
   for (let i = 0; i < panels.length; i++) {
     const placement = placements[i];
     if (typeof placement.label === 'string' && labelHeight > 0) {
-      drawText(image, placement.x + 2, placement.y + 2, placement.label, labelColour, labelScale);
+      // Draw into a panel-sized band so a long label is clipped to its own panel
+      // instead of painting across the gap into a neighbouring panel.
+      const band = createImage(placement.width, labelHeight, background);
+      drawText(
+        band,
+        LABEL_PADDING,
+        LABEL_PADDING,
+        clipLabelLength(placement.label),
+        labelColour,
+        labelScale
+      );
+      blit(image, band, placement.x, placement.y);
     }
     blit(image, scaled[i], placement.x, placement.y + labelHeight);
   }

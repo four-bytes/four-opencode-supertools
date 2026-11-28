@@ -18,37 +18,28 @@ interface Bucket {
   a: number;
 }
 
-export function dominantColours(
-  image: RasterImage,
-  rect: Rect,
-  limit: number,
-  bits = 5
-): PaletteColour[] {
-  const buckets = new Map<number, Bucket>();
-  let sampled = 0;
-
-  for (let y = rect.y; y < rect.y + rect.height; y++) {
-    for (let x = rect.x; x < rect.x + rect.width; x++) {
-      const i = (y * image.width + x) * 4;
-      const r = image.data[i];
-      const g = image.data[i + 1];
-      const b = image.data[i + 2];
-      const a = image.data[i + 3];
-      const key = quantizeKey({ r, g, b, a }, bits);
-      let bucket = buckets.get(key);
-      if (!bucket) {
-        bucket = { count: 0, r: 0, g: 0, b: 0, a: 0 };
-        buckets.set(key, bucket);
-      }
-      bucket.count++;
-      bucket.r += r;
-      bucket.g += g;
-      bucket.b += b;
-      bucket.a += a;
-      sampled++;
-    }
+function bucketAt(buckets: Map<number, Bucket>, key: number): Bucket {
+  let bucket = buckets.get(key);
+  if (!bucket) {
+    bucket = { count: 0, r: 0, g: 0, b: 0, a: 0 };
+    buckets.set(key, bucket);
   }
+  return bucket;
+}
 
+function accumulate(bucket: Bucket, r: number, g: number, b: number, a: number): void {
+  bucket.count++;
+  bucket.r += r;
+  bucket.g += g;
+  bucket.b += b;
+  bucket.a += a;
+}
+
+function bucketsToPalette(
+  buckets: Map<number, Bucket>,
+  sampled: number,
+  limit: number
+): PaletteColour[] {
   if (sampled === 0) {
     return [];
   }
@@ -72,6 +63,30 @@ export function dominantColours(
   return colours.slice(0, Math.max(0, Math.floor(limit)));
 }
 
+export function dominantColours(
+  image: RasterImage,
+  rect: Rect,
+  limit: number,
+  bits = 5
+): PaletteColour[] {
+  const buckets = new Map<number, Bucket>();
+  let sampled = 0;
+
+  for (let y = rect.y; y < rect.y + rect.height; y++) {
+    for (let x = rect.x; x < rect.x + rect.width; x++) {
+      const i = (y * image.width + x) * 4;
+      const r = image.data[i];
+      const g = image.data[i + 1];
+      const b = image.data[i + 2];
+      const a = image.data[i + 3];
+      accumulate(bucketAt(buckets, quantizeKey({ r, g, b, a }, bits)), r, g, b, a);
+      sampled++;
+    }
+  }
+
+  return bucketsToPalette(buckets, sampled, limit);
+}
+
 export interface RegionSample {
   uniqueColors: number;
   mean: string;
@@ -80,6 +95,7 @@ export interface RegionSample {
 
 export function sampleRegion(image: RasterImage, rect: Rect, dominantLimit: number): RegionSample {
   const seen = new Set<number>();
+  const buckets = new Map<number, Bucket>();
   let sumR = 0;
   let sumG = 0;
   let sumB = 0;
@@ -94,6 +110,7 @@ export function sampleRegion(image: RasterImage, rect: Rect, dominantLimit: numb
       const b = image.data[i + 2];
       const a = image.data[i + 3];
       seen.add(((r * 256 + g) * 256 + b) * 256 + a);
+      accumulate(bucketAt(buckets, quantizeKey({ r, g, b, a })), r, g, b, a);
       sumR += r;
       sumG += g;
       sumB += b;
@@ -112,6 +129,6 @@ export function sampleRegion(image: RasterImage, rect: Rect, dominantLimit: numb
   return {
     uniqueColors: seen.size,
     mean,
-    dominant: dominantColours(image, rect, dominantLimit),
+    dominant: bucketsToPalette(buckets, count, dominantLimit),
   };
 }

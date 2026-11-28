@@ -106,6 +106,21 @@ describe('img_crop_scale tool', () => {
     expect(payload.output.path).toBe(join(dir, 'out.png'));
   });
 
+  it('preserves every pixel for a full-image scale-1 request', async () => {
+    const payload = parseTool<CropPayload>(
+      await run({ path: 'quad.png', directory: dir, output: 'full.png' })
+    );
+
+    expect(payload.region).toEqual({ x: 0, y: 0, width: 2, height: 2 });
+    const image = readPng(payload.output.path);
+    expect(image.width).toBe(2);
+    expect(image.height).toBe(2);
+    expect(getPixel(image, 0, 0)).toEqual(RED);
+    expect(getPixel(image, 1, 0)).toEqual(GREEN);
+    expect(getPixel(image, 0, 1)).toEqual(BLUE);
+    expect(getPixel(image, 1, 1)).toEqual(WHITE);
+  });
+
   it('rejects a region outside the image bounds', async () => {
     const payload = parseTool<FailurePayload>(
       await run({

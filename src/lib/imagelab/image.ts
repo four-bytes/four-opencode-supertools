@@ -54,7 +54,14 @@ export function createImage(width: number, height: number, fill?: Rgba): RasterI
 }
 
 function inBounds(image: RasterImage, x: number, y: number): boolean {
-  return x >= 0 && y >= 0 && x < image.width && y < image.height;
+  return (
+    Number.isInteger(x) &&
+    Number.isInteger(y) &&
+    x >= 0 &&
+    y >= 0 &&
+    x < image.width &&
+    y < image.height
+  );
 }
 
 export function getPixel(image: RasterImage, x: number, y: number): Rgba {
@@ -136,6 +143,9 @@ export function scaleNearest(image: RasterImage, factor: number): RasterImage {
 }
 
 export function blit(dest: RasterImage, src: RasterImage, x: number, y: number): void {
+  if (!Number.isInteger(x) || !Number.isInteger(y)) {
+    throw new Error(`blit offset must be integer pixels, got ${x},${y}`);
+  }
   for (let sy = 0; sy < src.height; sy++) {
     const dy = y + sy;
     if (dy < 0 || dy >= dest.height) {

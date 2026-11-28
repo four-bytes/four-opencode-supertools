@@ -2,7 +2,6 @@
 // Copyright (c) 2025-2026 Four Bytes
 
 import { contrastRatio, parseColour } from './colour.ts';
-import { roundTo } from './image.ts';
 
 export interface ContrastPair {
   label?: string;
@@ -29,7 +28,9 @@ export function contrastEntry(pair: ContrastPair): ContrastEntry {
     label: pair.label,
     foreground: pair.foreground,
     background: pair.background,
-    ratio: roundTo(ratio, 2),
+    // Keep the raw ratio: rounding it to two decimals could display 4.5 while
+    // `aa` is false for a 4.49… value, contradicting the pass flag.
+    ratio,
     aa: ratio >= 4.5,
     aaa: ratio >= 7,
     largeTextAa: ratio >= 3,
@@ -62,6 +63,16 @@ const BACKGROUND_KEYS = new Set([
 
 const MAX_PAIRS = 200;
 const MAX_DEPTH = 8;
+const MAX_LABEL_SEGMENT = 64;
+const MAX_LABEL_LENGTH = 200;
+const ELLIPSIS = '…';
+
+function clipText(text: string, max: number): string {
+  if (text.length <= max) {
+    return text;
+  }
+  return `${[...text].slice(0, max).join('')}${ELLIPSIS}`;
+}
 
 function normalizeKey(key: string): string {
   return key.toLowerCase().replace(/[_-]/g, '');
@@ -114,7 +125,10 @@ export function collectSkinPairs(json: unknown, defaultBackground: string): Cont
         continue;
       }
       pairs.push({
-        label: path ? `${path}.${key}` : key,
+        label: clipText(
+          path ? `${path}.${clipText(key, MAX_LABEL_SEGMENT)}` : clipText(key, MAX_LABEL_SEGMENT),
+          MAX_LABEL_LENGTH
+        ),
         foreground: value,
         background: background ?? defaultBackground,
       });
@@ -126,7 +140,8 @@ export function collectSkinPairs(json: unknown, defaultBackground: string): Cont
       }
       const value = object[key];
       if (value && typeof value === 'object') {
-        walk(value, path ? `${path}.${key}` : key, depth + 1);
+        const segment = clipText(key, MAX_LABEL_SEGMENT);
+        walk(value, path ? `${path}.${segment}` : segment, depth + 1);
       }
     }
   };

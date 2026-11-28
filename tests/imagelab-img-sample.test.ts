@@ -161,6 +161,22 @@ describe('img_sample tool', () => {
     expect(payload.error).toContain('outside');
   });
 
+  it('rejects a combined region area above the pixel budget', async () => {
+    const payload = parseTool<FailurePayload>(
+      await run({
+        path: 'sample.png',
+        directory: dir,
+        regions: [
+          { x: 0, y: 0, width: 4000, height: 3000 },
+          { x: 0, y: 0, width: 4000, height: 3000 },
+        ],
+      })
+    );
+
+    expect(payload.error).toContain('region area');
+    expect(payload.error).toContain('maximum');
+  });
+
   it('returns a failure for a missing image', async () => {
     const payload = parseTool<FailurePayload>(
       await run({ path: 'missing.png', directory: dir, points: [{ x: 0, y: 0 }] })

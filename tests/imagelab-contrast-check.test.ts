@@ -30,6 +30,7 @@ interface ContrastPayload {
 interface FailurePayload {
   available: boolean;
   error: string;
+  hint?: string;
 }
 
 type ContrastArgs = Parameters<typeof contrastCheckTool.execute>[0];
@@ -88,7 +89,7 @@ describe('contrast_check tool', () => {
     expect(whiteOnBlack.largeTextAa).toBe(true);
     expect(whiteOnBlack.largeTextAaa).toBe(true);
 
-    expect(greyOnWhite.ratio).toBe(4.48);
+    expect(greyOnWhite.ratio).toBeCloseTo(4.48, 2);
     expect(greyOnWhite.aa).toBe(false);
     expect(greyOnWhite.aaa).toBe(false);
     expect(greyOnWhite.largeTextAa).toBe(true);
@@ -114,6 +115,10 @@ describe('contrast_check tool', () => {
     expect(labels).toContain('pens[1].foreground');
     expect(labels).toContain('pens[2].text');
     expect(labels).toContain('chrome.fg');
+
+    // chrome.fg has no background key of its own, so it uses the fallback argument.
+    const chrome = payload.pairs.find((entry) => entry.label === 'chrome.fg');
+    expect(chrome?.background).toBe('#101010');
   });
 
   it('combines explicit pairs with skin pairs', async () => {
@@ -138,5 +143,18 @@ describe('contrast_check tool', () => {
   it('rejects a request without any pairs or skin', async () => {
     const payload = parseTool<FailurePayload>(await run({ directory: dir }));
     expect(payload.error).toContain('no colour pairs');
+  });
+
+  it('gives explicit-only callers a colour-format hint without mentioning the skin file', async () => {
+    const payload = parseTool<FailurePayload>(
+      await run({
+        directory: dir,
+        pairs: [{ foreground: 'not-a-colour', background: '#000000' }],
+      })
+    );
+
+    expect(payload.error).toContain('invalid colour');
+    expect(payload.hint).toContain('rgb');
+    expect(payload.hint).not.toContain('skin');
   });
 });

@@ -87,7 +87,7 @@ export const sixelDecodeTool = tool({
       }
       const decoded = decodeSixel(
         input,
-        args.background ? { background: parseColour(args.background) } : undefined
+        args.background === undefined ? undefined : { background: parseColour(args.background) }
       );
 
       const target =

@@ -4,7 +4,7 @@
 import { tool } from '@opencode-ai/plugin';
 import { logDebugEvent } from '../lib/debug-logger';
 import { formatColour } from '../lib/imagelab/colour';
-import { getPixel, type Rect } from '../lib/imagelab/image';
+import { MAX_IMAGE_PIXELS, getPixel, type Rect } from '../lib/imagelab/image';
 import { dominantColours, sampleRegion } from '../lib/imagelab/palette';
 import {
   assertRectWithin,
@@ -20,7 +20,7 @@ const TITLE = 'Img Sample';
 const DESCRIPTION =
   'Read pixel colours, region statistics and dominant palettes from a PNG image. Sample ' +
   'individual points, rectangular regions or the most common colours of the whole image ' +
-  'or a region.';
+  'or a region. The combined area of all regions is capped at 16M pixels.';
 
 function failure(error: string, hint: string) {
   return {
@@ -77,7 +77,7 @@ export const imgSampleTool = tool({
       )
       .max(32)
       .optional()
-      .describe('Rectangular regions to summarise.'),
+      .describe('Rectangular regions to summarise (combined area capped at 16M pixels).'),
     palette: tool.schema
       .object({
         colors: tool.schema.number().int().min(1).max(32).optional().default(8),
@@ -120,6 +120,16 @@ export const imgSampleTool = tool({
       const image = readImage(base, args.path);
       const resolved = resolveToolPath(base, args.path);
       const dominantLimit = args.dominant ?? 5;
+
+      const regionPixels = (args.regions ?? []).reduce(
+        (sum, region) => sum + region.width * region.height,
+        0
+      );
+      if (regionPixels > MAX_IMAGE_PIXELS) {
+        throw new Error(
+          `combined region area ${regionPixels} exceeds the maximum of ${MAX_IMAGE_PIXELS} pixels`
+        );
+      }
 
       const points: PointOut[] = [];
       for (const point of args.points ?? []) {

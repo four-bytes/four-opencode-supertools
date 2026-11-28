@@ -33,6 +33,7 @@ interface SixelPayload {
 interface FailurePayload {
   available: boolean;
   error: string;
+  hint?: string;
 }
 
 type SixelArgs = Parameters<typeof sixelDecodeTool.execute>[0];
@@ -122,5 +123,30 @@ describe('sixel_decode tool', () => {
 
     const neither = parseTool<FailurePayload>(await run({ directory: dir }));
     expect(neither.error).toContain('exactly one');
+  });
+
+  it('rejects an oversized repeat without expanding it', async () => {
+    const payload = parseTool<FailurePayload>(
+      await run({
+        data: '#1;2;100;0;0#1!999999999999999999@',
+        output: join(dir, 'oversized-repeat.png'),
+        directory: dir,
+      })
+    );
+
+    expect(payload.error).toContain('maximum');
+  });
+
+  it('rejects an explicitly empty background instead of silently going transparent', async () => {
+    const payload = parseTool<FailurePayload>(
+      await run({
+        data: '#1;2;100;0;0#1@',
+        background: '',
+        output: join(dir, 'empty-background.png'),
+        directory: dir,
+      })
+    );
+
+    expect(payload.error).toContain('invalid colour');
   });
 });

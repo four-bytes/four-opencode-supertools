@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2025-2026 Four Bytes
 
-import { readFileSync, statSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 import { extname, resolve } from 'node:path';
 import { assertImageSize, type RasterImage, type Rect } from './image.ts';
 import { decodePng, pngInfo, writePng } from './png.ts';
@@ -10,16 +10,34 @@ export const MAX_IMAGE_FILE_BYTES = 64 * 1024 * 1024;
 export const MAX_TEXT_FILE_BYTES = 10 * 1024 * 1024;
 
 export function readFileLimited(path: string, maxBytes: number, label: string): Buffer {
-  let size: number;
+  let fd: number;
   try {
-    size = statSync(path).size;
+    // O_NONBLOCK keeps a FIFO from blocking the open before we can reject it.
+    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
   } catch (error) {
     throw new Error(`cannot read ${label} "${path}": ${errorMessage(error)}`, { cause: error });
   }
-  if (size > maxBytes) {
-    throw new Error(`${label} exceeds ${maxBytes} bytes: ${path}`);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) {
+      throw new Error(`${label} is not a regular file: ${path}`);
+    }
+    if (stat.size > maxBytes) {
+      throw new Error(`${label} exceeds ${maxBytes} bytes: ${path}`);
+    }
+    const buffer = Buffer.alloc(stat.size);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const read = readSync(fd, buffer, offset, buffer.length - offset, offset);
+      if (read === 0) {
+        break;
+      }
+      offset += read;
+    }
+    return offset === buffer.length ? buffer : buffer.subarray(0, offset);
+  } finally {
+    closeSync(fd);
   }
-  return readFileSync(path);
 }
 
 export interface ToolFailure {

@@ -64,12 +64,24 @@ function assertScale(scale: number): void {
   }
 }
 
+const LOWER_A = 0x61; // a
+const LOWER_Z = 0x7a; // z
+
+/** Resolve one code point; only ASCII letters are uppercased, everything else gets one glyph. */
+function glyphFor(codePoint: number): string[] {
+  if (codePoint >= LOWER_A && codePoint <= LOWER_Z) {
+    return GLYPHS[String.fromCharCode(codePoint - 0x20)] ?? GLYPHS['?'];
+  }
+  return GLYPHS[String.fromCodePoint(codePoint)] ?? GLYPHS['?'];
+}
+
 export function textWidth(text: string, scale = 1): number {
   assertScale(scale);
-  if (text.length === 0) {
+  const length = [...text].length;
+  if (length === 0) {
     return 0;
   }
-  return (text.length * ADVANCE - 1) * scale;
+  return (length * ADVANCE - 1) * scale;
 }
 
 export function drawText(
@@ -81,10 +93,9 @@ export function drawText(
   scale = 1
 ): void {
   assertScale(scale);
-  const upper = text.toUpperCase();
-  for (let index = 0; index < upper.length; index++) {
-    const char = upper[index];
-    const glyph = GLYPHS[char] ?? GLYPHS['?'];
+  let index = 0;
+  for (const char of text) {
+    const glyph = glyphFor(char.codePointAt(0) ?? 0);
     const originX = x + index * ADVANCE * scale;
     for (let row = 0; row < GLYPH_HEIGHT; row++) {
       const line = glyph[row];
@@ -104,5 +115,6 @@ export function drawText(
         }
       }
     }
+    index++;
   }
 }

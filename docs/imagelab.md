@@ -24,8 +24,9 @@ the OS 3.9 reference), #55, the Second Reality port and turbo-tui pixel mode
 - Pure TypeScript on Bun. The PNG codec and the Sixel decoder live in
   `src/lib/imagelab/` over `node:zlib` — **no new dependency**.
 - No network access; every tool works on local files.
-- Images are always written to files, never returned into the context. Tool
-  outputs are numbers, paths and palettes only.
+- Images are never returned into the context: every visual result is written to
+  a file, and tool outputs are numbers, paths and colour values (hex/rgba) only
+  — no image bytes or pixels.
 - Every image and canvas is capped at **16M pixels** (16777216); larger
   dimensions fail with a clear error instead of exhausting memory.
 
@@ -61,8 +62,9 @@ by the `dim` factor (alpha forced opaque). Changed pixels are grouped into
 4-connected regions (flood fill, no diagonal links), sorted by pixel count
 (largest first) and capped by `maxRegions`. When `a` and `b` differ in size the
 canvas is the bounding maximum of both; pixels outside an input are treated as
-transparent for the delta computation and painted opaque black in the diff
-image.
+transparent for the delta computation. A pixel present only in B therefore
+counts as changed and is painted `highlight`, while a pixel present only in A
+that compares unchanged is painted opaque black in the diff image.
 
 **Parameters:** `a`, `b` (string — PNG paths, required), `output` (string,
 optional; default beside `a`: `<name>.diff.png`, or `<name>.compose.png` when
@@ -84,14 +86,17 @@ max 3), `directory` (string, optional).
 ### `img_sample`
 
 Read pixel colours, region statistics and dominant palettes from a PNG image.
-Dominant-colour palettes quantise every pixel to 5 bits per channel, count the
-buckets and report the bucket's average colour with its `share` of the sampled
-pixels and its raw `count`. Region statistics count exact RGBA values for
-`uniqueColors` and average all channels for `mean`.
+Dominant-colour palettes quantise every channel — R, G, B **and** alpha — to 5
+bits (0…31) and key each bucket in a 4-digit base-32 space (`levels + 1` radix,
+alpha as the fourth digit), so adjacent buckets cannot collide. The tool reports
+the bucket's average colour with its `share` of the sampled pixels and its raw
+`count`. Region statistics count exact RGBA values for `uniqueColors` and
+average all channels for `mean`.
 
 **Parameters:** `path` (string, required), `points` (array of `{x, y, label?}`,
 max 256, optional), `regions` (array of `{x, y, width, height, label?}`, max 32,
-optional), `palette` (object: `colors` 1…32, default 8, optional `region`
+optional — the combined area of all regions is capped at 16M pixels),
+`palette` (object: `colors` 1…32, default 8, optional `region`
 `{x, y, width, height}` — defaults to the whole image), `dominant` (1…16,
 default 5 — dominant colours per region), `directory` (string, optional). At
 least one of `points`, `regions`, `palette` must be given.
@@ -131,16 +136,22 @@ defaults to the whole image), `scale` (integer 1…32, default 1), `output`
 Compose 1..8 PNG images into a horizontal strip, vertical stack or grid. Each
 panel is optionally scaled with integer nearest-neighbour sampling first, gets
 an optional label rendered in a built-in 5×7 uppercase font (unsupported
-characters render as `?`) in the `labelHeight` band above it, and is placed with
-`gap` background pixels between panels. Label height is only reserved when at
-least one input carries a label. Grid columns default to `ceil(sqrt(count))`
-and cells are sized to the largest panel. Labels draw at panel origin + (2, 2)
-in `#e6e6e6`; the canvas is filled with `background` first.
+characters render as `?`) in the label band above it, and is placed with `gap`
+background pixels between panels. Labels are capped at 64 characters and drawn
+into a panel-sized band, so a label is clipped to its own panel instead of
+bleeding into the gap or a neighbouring panel. The label band is only reserved
+when at least one input carries a label and is at least `2 + 7 * labelScale`
+pixels tall, so scaled glyphs are never overwritten by the panel image. Grid
+columns default to `ceil(sqrt(count))` and cells are sized to the largest panel.
+Labels draw at panel origin + (2, 2) in `#e6e6e6`; the canvas is filled with
+`background` first.
 
-**Parameters:** `inputs` (array of `{path, label?}`, 1…8 — required), `layout`
+**Parameters:** `inputs` (array of `{path, label?}`, 1…8 — required; labels max
+64 characters), `layout`
 (`horizontal` | `vertical` | `grid`, default `horizontal`), `columns` (1…8,
 default `ceil(sqrt(count))`), `gap` (0…128, default 8), `background` (string
-colour, default `#101010`), `labelHeight` (0…64, default 12), `labelScale`
+colour, default `#101010`), `labelHeight` (0…64, default 12 — raised to at least
+`2 + 7 * labelScale` when labels are present), `labelScale`
 (1…4, default 1), `scale` (1…16, default 1), `output` (string, optional;
 default `imagelab-compose.png` in the base directory), `directory` (string,
 optional).
@@ -219,7 +230,8 @@ bundle) — and adds nothing to other modules.
 Golden snapshot detection (`src/lib/imagelab/detect.ts`) is bounded:
 
 - a directory named `snapshot`, `snapshots`, `__snapshot__`, `__snapshots__`,
-  `golden` or `goldens` (case-insensitive) containing a `.png` file, or
+  `golden` or `goldens` (case-insensitive) containing a `.png` file at any depth
+  beneath it, or
 - a `*.golden.png`, `*.snap.png` or `*.expected.png` file (case-insensitive)
   within depth 3.
 
@@ -233,7 +245,7 @@ the walk visits at most 200 directories.
   0 black / 1 red / 2 green, with raster attributes.
 - One test file per tool plus library tests (PNG codec, diff/regions, palette
   quantisation, compose/font, Sixel parser, contrast, snapshot detection).
-- Gates: `bun test` (715 pass, 3 skip), `bun run typecheck`, `bun run lint`.
+- Gates: `bun test` (773 pass, 3 skip), `bun run typecheck`, `bun run lint`.
 
 ## Limitations
 

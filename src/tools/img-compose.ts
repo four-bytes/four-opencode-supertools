@@ -17,7 +17,8 @@ const TITLE = 'Img Compose';
 
 const DESCRIPTION =
   'Compose up to eight PNG images into a horizontal strip, vertical stack or grid, with ' +
-  'optional labels, gaps, background colour and pixel scaling, then write the result.';
+  'optional labels, gaps, background colour and pixel scaling, then write the result. ' +
+  'Labels are capped at 64 characters and clipped to their own panel.';
 
 function failure(error: string, hint: string) {
   return {
@@ -43,12 +44,16 @@ export const imgComposeTool = tool({
       .array(
         tool.schema.object({
           path: tool.schema.string(),
-          label: tool.schema.string().optional(),
+          label: tool.schema
+            .string()
+            .max(64)
+            .optional()
+            .describe('Optional label, max 64 characters.'),
         })
       )
       .min(1)
       .max(8)
-      .describe('Images to compose (1..8), each with an optional label.'),
+      .describe('Images to compose (1..8), each with an optional label (max 64 characters).'),
     layout: tool.schema
       .enum(['horizontal', 'vertical', 'grid'])
       .optional()
@@ -81,7 +86,10 @@ export const imgComposeTool = tool({
       .max(64)
       .optional()
       .default(12)
-      .describe('Height reserved above each panel for its label (default 12).'),
+      .describe(
+        'Height reserved above each panel for its label (default 12; raised to at least ' +
+          '2 + 7×labelScale when labels are present).'
+      ),
     labelScale: tool.schema
       .number()
       .int()
@@ -89,7 +97,7 @@ export const imgComposeTool = tool({
       .max(4)
       .optional()
       .default(1)
-      .describe('Text scale for labels (default 1).'),
+      .describe('Text scale for labels (default 1); the label band grows to fit scaled glyphs.'),
     scale: tool.schema
       .number()
       .int()

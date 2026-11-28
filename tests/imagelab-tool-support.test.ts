@@ -30,4 +30,8 @@ describe('readFileLimited', () => {
   it('wraps a missing path in a readable error', () => {
     expect(() => readFileLimited(join(dir, 'missing.bin'), 8, 'x')).toThrow(/cannot read/);
   });
+
+  it('rejects non-regular paths without blocking or reading them', () => {
+    expect(() => readFileLimited(dir, 8, 'x')).toThrow(/not a regular file/);
+  });
 });

@@ -151,6 +151,7 @@ function parseSixel(
   start: number,
   end: number,
   onPaint: (x: number, y: number, register: Register) => void,
+  maxCells: number,
   seed?: Map<number, Register>
 ): ParseMetadata {
   const registers = seed ?? new Map<number, Register>();
@@ -170,10 +171,13 @@ function parseSixel(
   let declared: { width: number; height: number } | undefined;
   let current = 0;
   let i = start;
+  let cells = 0;
 
   const paint = (bits: number) => {
     const register = ensure(current);
-    register.used = true;
+    if (bits !== 0) {
+      register.used = true;
+    }
     for (let bit = 0; bit < 6; bit++) {
       if ((bits & (1 << bit)) === 0) {
         continue;
@@ -197,6 +201,15 @@ function parseSixel(
       i++;
     }
     return text.length > 0 ? parseInt(text, 10) : 0;
+  };
+
+  const advance = (bits: number): void => {
+    if (cells >= maxCells) {
+      throw new Error(`sixel stream exceeds the maximum of ${maxCells} sixel characters`);
+    }
+    cells++;
+    paint(bits);
+    x++;
   };
 
   while (i < end) {
@@ -230,15 +243,21 @@ function parseSixel(
     if (byte === 0x21) {
       // '!'
       i++;
-      const count = readNumber();
+      const rawCount = readNumber();
+      const count = rawCount === 0 ? 1 : rawCount;
       if (i < end) {
         const data = bytes[i];
         i++;
         if (data >= 0x3f && data <= 0x7e) {
+          const remaining = maxCells - cells;
+          if (count > remaining) {
+            throw new Error(
+              `sixel repeat count ${count} exceeds the maximum of ${remaining} remaining sixel characters`
+            );
+          }
           const bits = data - 0x3f;
           for (let rep = 0; rep < count; rep++) {
-            paint(bits);
-            x++;
+            advance(bits);
           }
         }
       }
@@ -278,8 +297,7 @@ function parseSixel(
     }
 
     if (byte >= 0x3f && byte <= 0x7e) {
-      paint(byte - 0x3f);
-      x++;
+      advance(byte - 0x3f);
       i++;
       continue;
     }
@@ -298,7 +316,7 @@ export function decodeSixel(
   const { start, end } = locateBody(bytes);
   const maxPixels = options.maxPixels ?? MAX_IMAGE_PIXELS;
 
-  const first = parseSixel(bytes, start, end, () => {});
+  const first = parseSixel(bytes, start, end, () => {}, maxPixels);
   if (first.maxX < 0 || first.maxY < 0) {
     throw new Error('sixel stream painted no pixels');
   }
@@ -327,6 +345,7 @@ export function decodeSixel(
     (px, py, register) => {
       setPixel(image, px, py, { r: register.r, g: register.g, b: register.b, a: 255 });
     },
+    maxPixels,
     first.registers
   );
 

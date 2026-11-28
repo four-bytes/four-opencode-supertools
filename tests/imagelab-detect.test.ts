@@ -29,6 +29,11 @@ describe('hasGoldenSnapshots', () => {
     expect(hasGoldenSnapshots(root)).toBe(true);
   });
 
+  it('finds PNGs nested below a snapshot directory', () => {
+    touch('tests/snapshots/linux/button.png');
+    expect(hasGoldenSnapshots(root)).toBe(true);
+  });
+
   it('finds PNGs in a golden directory', () => {
     touch('golden/header.png');
     expect(hasGoldenSnapshots(root)).toBe(true);

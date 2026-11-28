@@ -53,6 +53,70 @@ function pixelDelta(a: RasterImage, b: RasterImage, x: number, y: number): numbe
   return Math.max(dr, dg, db, da);
 }
 
+/** Report order: largest first, then top-to-bottom, then left-to-right. */
+function compareRegions(p: DiffRegion, q: DiffRegion): number {
+  return q.pixels - p.pixels || p.y - q.y || p.x - q.x;
+}
+
+function worseThan(a: DiffRegion, b: DiffRegion): boolean {
+  return compareRegions(a, b) > 0;
+}
+
+function swapRegions(heap: DiffRegion[], i: number, j: number): void {
+  const tmp = heap[i];
+  heap[i] = heap[j];
+  heap[j] = tmp;
+}
+
+// Min-heap keyed by report order: the root is the region that sorts last.
+function siftUp(heap: DiffRegion[], start: number): void {
+  let i = start;
+  while (i > 0) {
+    const parent = (i - 1) >> 1;
+    if (!worseThan(heap[i], heap[parent])) {
+      return;
+    }
+    swapRegions(heap, i, parent);
+    i = parent;
+  }
+}
+
+function siftDown(heap: DiffRegion[], start: number): void {
+  let i = start;
+  for (;;) {
+    const left = i * 2 + 1;
+    const right = left + 1;
+    let worst = i;
+    if (left < heap.length && worseThan(heap[left], heap[worst])) {
+      worst = left;
+    }
+    if (right < heap.length && worseThan(heap[right], heap[worst])) {
+      worst = right;
+    }
+    if (worst === i) {
+      return;
+    }
+    swapRegions(heap, i, worst);
+    i = worst;
+  }
+}
+
+/** Keep at most `limit` regions, dropping the ones that sort last. */
+function retainRegion(heap: DiffRegion[], region: DiffRegion, limit: number): void {
+  if (limit <= 0) {
+    return;
+  }
+  if (heap.length < limit) {
+    heap.push(region);
+    siftUp(heap, heap.length - 1);
+    return;
+  }
+  if (worseThan(heap[0], region)) {
+    heap[0] = region;
+    siftDown(heap, 0);
+  }
+}
+
 export function diffImages(a: RasterImage, b: RasterImage, options: DiffOptions = {}): DiffResult {
   const width = Math.max(a.width, b.width);
   const height = Math.max(a.height, b.height);
@@ -80,7 +144,8 @@ export function diffImages(a: RasterImage, b: RasterImage, options: DiffOptions 
     }
   }
 
-  const regionList: DiffRegion[] = [];
+  const retained: DiffRegion[] = [];
+  let regionsTotal = 0;
   if (changedPixels > 0) {
     const queue = new Int32Array(totalPixels);
     for (let start = 0; start < totalPixels; start++) {
@@ -122,17 +187,16 @@ export function diffImages(a: RasterImage, b: RasterImage, options: DiffOptions 
           queue[tail++] = index + width;
         }
       }
-      regionList.push({
-        x: minX,
-        y: minY,
-        width: maxX - minX + 1,
-        height: maxY - minY + 1,
-        pixels: count,
-      });
+      regionsTotal++;
+      retainRegion(
+        retained,
+        { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1, pixels: count },
+        maxRegions
+      );
     }
   }
 
-  regionList.sort((p, q) => q.pixels - p.pixels || p.y - q.y || p.x - q.x);
+  retained.sort(compareRegions);
 
   return {
     width,
@@ -142,8 +206,8 @@ export function diffImages(a: RasterImage, b: RasterImage, options: DiffOptions 
     changedRatio: roundTo(changedPixels / totalPixels, 4),
     maxDelta: roundTo(maxDelta, 2),
     meanDelta: roundTo(sumDelta / totalPixels, 2),
-    regions: regionList.slice(0, maxRegions),
-    regionsTotal: regionList.length,
+    regions: retained,
+    regionsTotal,
   };
 }
 

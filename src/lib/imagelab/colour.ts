@@ -63,6 +63,30 @@ function parseHex(body: string, original: string): Rgba {
   return { r, g, b, a };
 }
 
+const NUMBER_TOKEN = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+interface ColourToken {
+  value: number;
+  percent: boolean;
+}
+
+function parseToken(part: string, original: string): ColourToken {
+  const percent = part.endsWith('%');
+  const token = percent ? part.slice(0, -1) : part;
+  if (!NUMBER_TOKEN.test(token)) {
+    throw new Error(`invalid colour "${original}"`);
+  }
+  const value = Number(token);
+  if (!Number.isFinite(value)) {
+    throw new Error(`invalid colour "${original}"`);
+  }
+  return { value, percent };
+}
+
+function tokenChannel(token: ColourToken): number {
+  return channel(token.percent ? (token.value / 100) * 255 : token.value);
+}
+
 function parseFunctional(input: string, original: string): Rgba | null {
   const match = /^(rgba?)\((.*)\)$/i.exec(input);
   if (!match) {
@@ -76,20 +100,17 @@ function parseFunctional(input: string, original: string): Rgba | null {
   if (parts.length !== (isRgba ? 4 : 3)) {
     throw new Error(`invalid colour "${original}"`);
   }
-  const values = parts.map((part) => {
-    if (part.endsWith('%')) {
-      return (parseFloat(part.slice(0, -1)) / 100) * 255;
-    }
-    return parseFloat(part);
-  });
-  if (values.some((value) => Number.isNaN(value))) {
-    throw new Error(`invalid colour "${original}"`);
-  }
+  const tokens = parts.map((part) => parseToken(part, original));
+  const alpha = tokens[3];
   return {
-    r: channel(values[0]),
-    g: channel(values[1]),
-    b: channel(values[2]),
-    a: isRgba ? alphaChannel(values[3]) : 255,
+    r: tokenChannel(tokens[0]),
+    g: tokenChannel(tokens[1]),
+    b: tokenChannel(tokens[2]),
+    a: isRgba
+      ? alpha.percent
+        ? channel((alpha.value / 100) * 255)
+        : alphaChannel(alpha.value)
+      : 255,
   };
 }
 
@@ -102,7 +123,8 @@ export function parseColour(input: string): Rgba {
   if (functional) {
     return functional;
   }
-  const named = NAMED_COLOURS[value.toLowerCase()];
+  const key = value.toLowerCase();
+  const named = Object.hasOwn(NAMED_COLOURS, key) ? NAMED_COLOURS[key] : undefined;
   if (named) {
     return { ...named };
   }
@@ -157,6 +179,8 @@ export function contrastRatio(fg: Rgba, bg: Rgba): number {
 export function quantizeKey(c: Rgba, bits = 5): number {
   const depth = clamp(Math.round(bits), 1, 8);
   const levels = (1 << depth) - 1;
+  // Each quantized channel spans 0..levels inclusive, so the radix is levels + 1.
+  const radix = levels + 1;
   const q = (value: number) => Math.round((clamp(value, 0, 255) / 255) * levels);
-  return (q(c.r) * levels + q(c.g)) * levels + q(c.b);
+  return ((q(c.r) * radix + q(c.g)) * radix + q(c.b)) * radix + q(c.a);
 }
