@@ -778,6 +778,7 @@ Tools are grouped into modules that are selected per project. Configure them in
 ```json
 ["@four-bytes/four-opencode-supertools", { "modules": "auto" }]
 ["@four-bytes/four-opencode-supertools", { "modules": ["core", "lsp", "shopware"] }]
+["@four-bytes/four-opencode-supertools", { "modules": "auto", "include": ["imagelab", "termlab"] }]
 ["@four-bytes/four-opencode-supertools", { "disable": ["sonar_search"] }]
 ```
 
@@ -820,18 +821,33 @@ Dependencies are resolved transitively: `typescript`, `go` and `rust` require
 `core` is always included, whatever list you pass. `disable` removes individual
 tool names after the modules are merged.
 
+`include` adds modules on top of the current selection — it works with
+`"modules": "auto"` (so auto detection stays on) and with an explicit list.
+Unknown module ids are logged and ignored. Per-project `.supertools.json` can
+add or remove modules for that root (see [.supertools.json](#supertoolsjson)).
+
+Resolution order per project: `modules` (auto detection or the explicit list) →
+plugin `include` → `.supertools.json` `modules.include` → `.supertools.json`
+`modules.exclude` → `disable` (tool names). Dependencies are expanded after the
+module list is built. The resolved module list is written to the plugin log
+(`Resolved modules…`), not to stdout, once per project.
+
 To filter tools for a single agent, use opencode's own `tools` config instead of
 `disable` — module selection is per project, agent filtering is per agent.
 
 ## .supertools.json
 
 Per-project configuration for the framework tools lives in `.supertools.json` at
-the project root (the directory holding `composer.json`). The file is optional;
+the project root (the project directory or worktree). The file is optional;
 without it the tools use their defaults. It is read per project root and cached
 for the process lifetime.
 
 ```json
 {
+  "modules": {
+    "include": ["imagelab"],
+    "exclude": ["php"]
+  },
   "twig": {
     "tags": {
       "my_tag": "block",
@@ -844,6 +860,12 @@ for the process lifetime.
   }
 }
 ```
+
+`modules.include` and `modules.exclude` adjust the module selection for this
+project root only: includes are added on top of the plugin-level selection and
+excludes are removed afterwards (include first, then exclude). Dependencies of
+included modules are still resolved, and `core` cannot be removed. The file is
+read per root and cached for the process lifetime.
 
 `twig.tags` maps a Twig tag name to its kind and overrides auto-detection.
 Unknown keys are ignored for forward compatibility. Invalid schemas are reported

@@ -1,6 +1,10 @@
-import { describe, it, expect } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { buildToolMap } from '../src/lib/modules/registry';
 import type { RegistryLogger } from '../src/lib/modules/registry';
+import { clearConfigCache } from '../src/lib/framework/config';
 
 const fixture = (path: string) => new URL(`./fixtures/${path}`, import.meta.url).pathname;
 
@@ -231,5 +235,185 @@ describe('module registry — imagelab', () => {
     });
 
     expect(Object.keys(tools)).not.toContain('img_diff');
+  });
+});
+
+describe('module registry — include option', () => {
+  it('adds included modules on top of auto detection', async () => {
+    const tools = await buildToolMap(
+      { modules: 'auto', include: ['imagelab'] },
+      { directory: fixture('frameworks/empty'), logger: () => {} }
+    );
+    const names = Object.keys(tools);
+
+    expect(names).toContain('batch_edit');
+    expect(names).toContain('img_diff');
+    expect(names).not.toContain('extract_method');
+  });
+
+  it('adds included modules on top of an explicit list without auto detection', async () => {
+    const tools = await buildToolMap(
+      { modules: ['core'], include: ['termlab'] },
+      { directory: fixture('php/composer'), logger: () => {} }
+    );
+    const names = Object.keys(tools);
+
+    expect(names).toContain('term_run');
+    expect(names).toContain('batch_edit');
+    expect(names).not.toContain('extract_method');
+  });
+
+  it('applies disable after include', async () => {
+    const tools = await buildToolMap(
+      { modules: 'auto', include: ['imagelab'], disable: ['img_diff'] },
+      { directory: fixture('frameworks/empty'), logger: () => {} }
+    );
+    const names = Object.keys(tools);
+
+    expect(names).toContain('img_sample');
+    expect(names).not.toContain('img_diff');
+  });
+
+  it('warns for an unknown include id and ignores it', async () => {
+    const { warnings, logger } = captureLogger();
+    const tools = await buildToolMap({ modules: ['core'], include: ['nope'] }, { logger });
+
+    expect(warnings.some((warning) => warning.includes('nope'))).toBe(true);
+    expect(Object.keys(tools)).toHaveLength(9);
+  });
+
+  it('warns for a non-array include option', async () => {
+    const { warnings, logger } = captureLogger();
+    await buildToolMap({ modules: ['core'], include: 'imagelab' }, { logger });
+
+    expect(warnings.some((warning) => warning.includes('Invalid "include" option'))).toBe(true);
+  });
+});
+
+describe('module registry — project .supertools.json modules', () => {
+  let dir: string;
+
+  function writeJson(name: string, value: unknown): void {
+    writeFileSync(join(dir, name), JSON.stringify(value), 'utf8');
+  }
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'supertools-modules-'));
+    clearConfigCache();
+  });
+
+  afterEach(() => {
+    clearConfigCache();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('adds the project include on top of auto detection', async () => {
+    writeJson('tsconfig.json', {});
+    writeJson('.supertools.json', { modules: { include: ['imagelab'] } });
+
+    const tools = await buildToolMap(undefined, { directory: dir, logger: () => {} });
+    const names = Object.keys(tools);
+
+    expect(names).toContain('img_diff');
+    expect(names).toContain('rename_symbol');
+  });
+
+  it('removes a project-excluded module from auto detection', async () => {
+    writeJson('composer.json', { require: {} });
+    writeJson('tsconfig.json', {});
+    writeJson('.supertools.json', { modules: { exclude: ['php'] } });
+
+    const tools = await buildToolMap(undefined, { directory: dir, logger: () => {} });
+    const names = Object.keys(tools);
+
+    expect(names).not.toContain('extract_method');
+    expect(names).not.toContain('move_class');
+    expect(names).toContain('rename_symbol');
+  });
+
+  it('applies include before exclude', async () => {
+    writeJson('.supertools.json', { modules: { include: ['imagelab'], exclude: ['imagelab'] } });
+
+    const tools = await buildToolMap(undefined, { directory: dir, logger: () => {} });
+
+    expect(Object.keys(tools)).not.toContain('img_diff');
+  });
+
+  it('resolves dependencies of a project-included module', async () => {
+    writeJson('.supertools.json', { modules: { include: ['typescript'] } });
+
+    const tools = await buildToolMap({ modules: ['core'] }, { directory: dir, logger: () => {} });
+    const names = Object.keys(tools);
+
+    expect(names).toContain('rename_symbol');
+    expect(names).toContain('file_outline');
+  });
+
+  it('cannot exclude core', async () => {
+    writeJson('.supertools.json', { modules: { exclude: ['core'] } });
+
+    const tools = await buildToolMap({ modules: ['core'] }, { directory: dir, logger: () => {} });
+    const names = Object.keys(tools);
+
+    expect(names).toHaveLength(9);
+    expect(names).toContain('batch_edit');
+  });
+
+  it('warns for an unknown module id in the project config', async () => {
+    writeJson('.supertools.json', { modules: { include: ['nope'] } });
+    const { warnings, logger } = captureLogger();
+
+    await buildToolMap({ modules: ['core'] }, { directory: dir, logger });
+
+    expect(warnings.some((warning) => warning.includes('nope'))).toBe(true);
+    expect(warnings.some((warning) => warning.includes('.supertools.json'))).toBe(true);
+  });
+
+  it('warns for an invalid project config and keeps the plugin selection', async () => {
+    writeFileSync(join(dir, '.supertools.json'), '{broken', 'utf8');
+    const { warnings, logger } = captureLogger();
+
+    const tools = await buildToolMap({ modules: ['core'] }, { directory: dir, logger });
+
+    expect(Object.keys(tools)).toHaveLength(9);
+    expect(warnings.some((warning) => warning.includes('JSON'))).toBe(true);
+  });
+
+  it('caches the project config per root', async () => {
+    writeJson('.supertools.json', { modules: { include: ['imagelab'] } });
+    const first = await buildToolMap({ modules: ['core'] }, { directory: dir, logger: () => {} });
+
+    writeJson('.supertools.json', { modules: { include: ['termlab'] } });
+    const second = await buildToolMap({ modules: ['core'] }, { directory: dir, logger: () => {} });
+
+    clearConfigCache();
+    const third = await buildToolMap({ modules: ['core'] }, { directory: dir, logger: () => {} });
+
+    expect(Object.keys(first)).toContain('img_diff');
+    expect(Object.keys(second)).toContain('img_diff');
+    expect(Object.keys(second)).not.toContain('term_run');
+    expect(Object.keys(third)).toContain('term_run');
+    expect(Object.keys(third)).not.toContain('img_diff');
+  });
+});
+
+describe('module registry — resolution log', () => {
+  it('reports the resolved module list through the logger', async () => {
+    const info: string[] = [];
+    await buildToolMap(
+      { modules: 'auto', include: ['imagelab'] },
+      {
+        directory: fixture('frameworks/empty'),
+        logger: (level, message) => {
+          if (level === 'info') info.push(message);
+        },
+      }
+    );
+
+    const line = info.find((message) => message.startsWith('Resolved modules'));
+    expect(line).toBeDefined();
+    expect(line).toContain('core');
+    expect(line).toContain('imagelab');
+    expect(line).toContain('frameworks/empty');
   });
 });

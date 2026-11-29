@@ -2,8 +2,10 @@
 // Copyright (c) 2025-2026 Four Bytes
 
 import type { ToolDefinition } from '@opencode-ai/plugin';
+import { resolve } from 'node:path';
 import type { ModuleId } from './detect';
 import { detectModules } from './detect';
+import { loadSupertoolsConfig } from '../framework/config';
 import { coreModule } from '../../modules/core';
 import { searchModule } from '../../modules/search';
 import { lspModule } from '../../modules/lsp';
@@ -80,6 +82,73 @@ function autoModules(input: BuildToolsInput): ModuleId[] {
   return ['core', 'search', 'lsp', ...detectModules(input)];
 }
 
+function projectRoots(input: BuildToolsInput): string[] {
+  const roots: string[] = [];
+  for (const candidate of [input.directory, input.worktree]) {
+    if (!candidate) continue;
+    const resolved = resolve(candidate);
+    if (!roots.includes(resolved)) roots.push(resolved);
+  }
+  return roots;
+}
+
+/**
+ * Parses an option array of module names, warning for unknown ids.
+ * Returns null when the option is absent.
+ */
+function collectModules(raw: unknown, label: string, input: BuildToolsInput): ModuleId[] | null {
+  if (raw === undefined) return null;
+  if (!Array.isArray(raw) || !raw.every((value) => typeof value === 'string')) {
+    input.logger?.('warn', `Invalid "${label}" option (expected string[])`);
+    return [];
+  }
+
+  const ids: ModuleId[] = [];
+  for (const name of raw as string[]) {
+    if (!isModuleId(name)) {
+      input.logger?.('warn', `Unknown module "${name}" ignored`);
+    } else if (!ids.includes(name)) {
+      ids.push(name);
+    }
+  }
+  return ids;
+}
+
+interface ProjectModuleSelection {
+  include: ModuleId[];
+  exclude: Set<ModuleId>;
+}
+
+/** Merges `.supertools.json` `modules.include`/`modules.exclude` for every project root. */
+function projectModuleSelection(input: BuildToolsInput): ProjectModuleSelection {
+  const include: ModuleId[] = [];
+  const exclude = new Set<ModuleId>();
+
+  for (const root of projectRoots(input)) {
+    const loaded = loadSupertoolsConfig(root);
+    if (!loaded.ok) {
+      input.logger?.('warn', loaded.error);
+      continue;
+    }
+    for (const name of loaded.config.modules.include) {
+      if (!isModuleId(name)) {
+        input.logger?.('warn', `Unknown module "${name}" in ${root}/.supertools.json ignored`);
+      } else if (!include.includes(name)) {
+        include.push(name);
+      }
+    }
+    for (const name of loaded.config.modules.exclude) {
+      if (!isModuleId(name)) {
+        input.logger?.('warn', `Unknown module "${name}" in ${root}/.supertools.json ignored`);
+      } else {
+        exclude.add(name);
+      }
+    }
+  }
+
+  return { include, exclude };
+}
+
 function withDependencies(ids: ModuleId[]): ModuleId[] {
   const active = new Set<ModuleId>(ids);
   const stack = [...ids];
@@ -105,18 +174,23 @@ export async function resolveModuleIds(
   if (raw === undefined || raw === 'auto') {
     requested = autoModules(input);
   } else if (Array.isArray(raw) && raw.every((value) => typeof value === 'string')) {
-    requested = [];
-    for (const name of raw as string[]) {
-      if (isModuleId(name)) {
-        if (!requested.includes(name)) requested.push(name);
-      } else {
-        input.logger?.('warn', `Unknown module "${name}" ignored`);
-      }
-    }
+    requested = collectModules(raw, 'modules', input) ?? [];
   } else {
     input.logger?.('warn', 'Invalid "modules" option, falling back to core');
     requested = ['core'];
   }
+
+  // Plugin-level "include": added on top of auto detection or an explicit list.
+  for (const id of collectModules(options?.include, 'include', input) ?? []) {
+    if (!requested.includes(id)) requested.push(id);
+  }
+
+  // Per-project ".supertools.json" selection: include first, then exclude.
+  const project = projectModuleSelection(input);
+  for (const id of project.include) {
+    if (!requested.includes(id)) requested.push(id);
+  }
+  requested = requested.filter((id) => !project.exclude.has(id));
 
   // core is the safety net: it is always present, whatever the configuration.
   if (!requested.includes('core')) requested.push('core');
@@ -130,6 +204,9 @@ export async function buildToolMap(
   input: BuildToolsInput
 ): Promise<Record<string, ToolDefinition>> {
   const ids = await resolveModuleIds(options, input);
+  const roots = projectRoots(input);
+  const scope = roots.length > 0 ? ` for ${roots.join(', ')}` : '';
+  input.logger?.('info', `Resolved modules${scope}: ${ids.join(', ')}`);
   const merged: Record<string, ToolDefinition> = {};
 
   for (const id of ids) {
