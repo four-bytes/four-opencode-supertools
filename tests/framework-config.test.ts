@@ -28,6 +28,7 @@ describe('loadSupertoolsConfig', () => {
       expect(result.config).toEqual({
         twig: { tags: {}, discovery: { vendor: false, maxFiles: 3000 } },
         lsp: { idleTimeoutMs: null, servers: [] },
+        modules: { include: [], exclude: [] },
       });
       expect(result.path).toBeNull();
     }
@@ -202,5 +203,49 @@ describe('loadSupertoolsConfig — lsp', () => {
     const result = loadSupertoolsConfig(dir);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.key).toBe('lsp.servers[0].rootStrategy');
+  });
+});
+
+describe('loadSupertoolsConfig — modules', () => {
+  it('defaults to empty include/exclude when the section is absent', () => {
+    writeConfig('{"twig":{"tags":{}}}');
+    const result = loadSupertoolsConfig(dir);
+    expect(result.ok && result.config.modules).toEqual({ include: [], exclude: [] });
+  });
+
+  it('parses module include and exclude arrays', () => {
+    writeConfig('{"modules":{"include":["imagelab","termlab"],"exclude":["php"]}}');
+    const result = loadSupertoolsConfig(dir);
+    expect(result.ok && result.config.modules).toEqual({
+      include: ['imagelab', 'termlab'],
+      exclude: ['php'],
+    });
+  });
+
+  it('defaults a missing include or exclude independently', () => {
+    writeConfig('{"modules":{"include":["imagelab"]}}');
+    const result = loadSupertoolsConfig(dir);
+    expect(result.ok && result.config.modules).toEqual({ include: ['imagelab'], exclude: [] });
+  });
+
+  it('rejects a non-object modules section and names the key', () => {
+    writeConfig('{"modules":["imagelab"]}');
+    const result = loadSupertoolsConfig(dir);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.key).toBe('modules');
+  });
+
+  it('rejects a non-string include entry and names the key', () => {
+    writeConfig('{"modules":{"include":[5]}}');
+    const result = loadSupertoolsConfig(dir);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.key).toBe('modules.include');
+  });
+
+  it('rejects a non-string exclude entry and names the key', () => {
+    writeConfig('{"modules":{"exclude":"php"}}');
+    const result = loadSupertoolsConfig(dir);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.key).toBe('modules.exclude');
   });
 });

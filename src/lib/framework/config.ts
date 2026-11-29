@@ -33,9 +33,17 @@ export interface TwigDiscoveryConfig {
   maxFiles: number;
 }
 
+export interface ModuleSelectionConfig {
+  /** Module ids added on top of the plugin-level selection for this root. */
+  include: string[];
+  /** Module ids removed from the selection for this root. */
+  exclude: string[];
+}
+
 export interface SupertoolsConfig {
   twig: { tags: Record<string, string>; discovery: TwigDiscoveryConfig };
   lsp: LspConfig;
+  modules: ModuleSelectionConfig;
 }
 
 export const DEFAULT_TWIG_MAX_FILES = 3000;
@@ -77,10 +85,15 @@ function defaultDiscovery(): TwigDiscoveryConfig {
   return { vendor: false, maxFiles: DEFAULT_TWIG_MAX_FILES };
 }
 
+function defaultModules(): ModuleSelectionConfig {
+  return { include: [], exclude: [] };
+}
+
 function defaults(): SupertoolsConfig {
   return deepFreeze({
     twig: { tags: {}, discovery: defaultDiscovery() },
     lsp: { idleTimeoutMs: null, servers: [] },
+    modules: defaultModules(),
   });
 }
 
@@ -264,6 +277,25 @@ function parseTwigDiscovery(
   return { ok: true, value: discovery };
 }
 
+function parseModules(value: unknown, path: string): ParseOk<ModuleSelectionConfig> | ParseFailure {
+  const selection = defaultModules();
+  if (value === undefined) return { ok: true, value: selection };
+  if (!isPlainObject(value)) return fail(path, 'modules', 'Expected "modules" to be a JSON object');
+
+  if (value.include !== undefined) {
+    const parsed = parseStringArray(value.include, 'modules.include', path);
+    if (!parsed.ok) return parsed;
+    selection.include = parsed.value;
+  }
+  if (value.exclude !== undefined) {
+    const parsed = parseStringArray(value.exclude, 'modules.exclude', path);
+    if (!parsed.ok) return parsed;
+    selection.exclude = parsed.value;
+  }
+
+  return { ok: true, value: selection };
+}
+
 function load(root: string): ConfigLoadResult {
   const path = join(root, '.supertools.json');
   if (!existsSync(path)) {
@@ -303,11 +335,15 @@ function load(root: string): ConfigLoadResult {
       : parseLsp(parsed.lsp, path);
   if (!lsp.ok) return lsp;
 
+  const modules = parseModules(parsed.modules, path);
+  if (!modules.ok) return modules;
+
   return {
     ok: true,
     config: deepFreeze({
       twig: { tags: twig.value, discovery: discovery.value },
       lsp: lsp.value,
+      modules: modules.value,
     }),
     path,
   };
