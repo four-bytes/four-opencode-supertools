@@ -6,8 +6,10 @@ import type { PluginInput } from '@opencode-ai/plugin';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import FourOpencodeSupertools from '../src/four-opencode-supertools';
+import supertools from '../src/four-opencode-supertools';
 import { getLspRegistry, peekLspRegistry, resetLspRegistry } from '../src/lib/lsp-registry';
+
+const FourOpencodeSupertools = supertools.server;
 
 let dir: string;
 

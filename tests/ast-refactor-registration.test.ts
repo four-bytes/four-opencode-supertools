@@ -1,9 +1,10 @@
 import { describe, it, expect } from 'bun:test';
-import FourOpencodeSupertools from '../src/four-opencode-supertools';
+import supertools from '../src/four-opencode-supertools';
 
 const phpFixture = new URL('./fixtures/php/composer', import.meta.url).pathname;
 const goFixture = new URL('./fixtures/go', import.meta.url).pathname;
 
+const FourOpencodeSupertools = supertools.server;
 describe('AST refactoring tool registration', () => {
   it('registers extract_method, rename_symbol, move_class and change_route_path for a PHP project', async () => {
     const plugin = await FourOpencodeSupertools({ directory: phpFixture } as never);
