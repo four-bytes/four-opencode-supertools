@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import supertools from '../src/four-opencode-supertools';
 import { getLspRegistry, peekLspRegistry, resetLspRegistry } from '../src/lib/lsp-registry';
+import { mockLspServer } from './helpers';
 
 const FourOpencodeSupertools = supertools.server;
 
@@ -26,43 +27,6 @@ function pluginContext(): PluginInput {
     worktree: dir,
   } as unknown as PluginInput;
 }
-
-const MOCK_SERVER = (marker: string) => `
-const { stdin, stdout } = process;
-const fs = require('node:fs');
-const marker = ${JSON.stringify(marker)};
-let buffer = '';
-stdin.setEncoding('utf-8');
-stdin.on('data', (chunk) => { buffer += chunk; parse(); });
-function parse() {
-  while (true) {
-    const match = buffer.match(/^Content-Length: (\\d+)\\r\\n\\r\\n/);
-    if (!match) break;
-    const length = parseInt(match[1], 10);
-    const start = match[0].length;
-    if (buffer.length < start + length) break;
-    const body = buffer.slice(start, start + length);
-    buffer = buffer.slice(start + length);
-    let msg;
-    try { msg = JSON.parse(body); } catch { continue; }
-    handle(msg);
-  }
-}
-function send(msg) {
-  const json = JSON.stringify(msg);
-  stdout.write('Content-Length: ' + Buffer.byteLength(json) + '\\r\\n\\r\\n' + json);
-}
-function handle(msg) {
-  if (msg.method === 'initialize') {
-    send({ jsonrpc: '2.0', id: msg.id, result: { capabilities: {} } });
-  } else if (msg.method === 'shutdown') {
-    send({ jsonrpc: '2.0', id: msg.id, result: null });
-  } else if (msg.method === 'exit') {
-    fs.writeFileSync(marker, 'exit');
-    process.exit(0);
-  }
-}
-`;
 
 beforeEach(() => {
   resetLspRegistry();
@@ -103,7 +67,7 @@ describe('plugin dispose hook', () => {
       [
         {
           id: 'fake',
-          command: ['bun', '-e', MOCK_SERVER(marker)],
+          command: ['bun', '-e', mockLspServer(marker)],
           languageId: 'fake',
           extensions: ['.fake'],
         },

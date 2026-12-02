@@ -3,6 +3,8 @@
 
 import type { Plugin } from '@opencode-ai/plugin';
 import { define } from '@opencode/plugin/promise/plugin';
+import { logDebugEvent } from './lib/debug-logger';
+import type { RegistryLogger } from './lib/modules/registry';
 import { buildToolMap } from './lib/modules/registry';
 import { peekLspRegistry } from './lib/lsp-registry';
 import type { ToolLocation, V2ToolEditor } from './lib/v2-adapter';
@@ -12,6 +14,19 @@ const PLUGIN_ID = 'four-opencode-supertools';
 
 const disposeLspRegistry = async (): Promise<void> => {
   await peekLspRegistry()?.dispose();
+};
+
+/**
+ * Diagnostics sink for the V2 setup.
+ *
+ * V2 exposes no `client.app.log` endpoint (@opencode/plugin 2.4.3: `Context.app`
+ * is `{ name, version, channel }`) and console output breaks the TUI, so the
+ * JSONL debug log is the plugin's only non-console channel. Without a logger the
+ * registry silently drops invalid options, unknown modules and a malformed
+ * `.supertools.json`.
+ */
+const v2Logger: RegistryLogger = (level, message) => {
+  logDebugEvent('modules.diagnostic', { level, message });
 };
 
 /**
@@ -55,10 +70,10 @@ export default {
       const worktree = ctx.location?.project?.directory ?? directory;
       const location: ToolLocation = { directory, worktree };
 
-      const tools = await buildToolMap(
-        ctx.options as Record<string, unknown> | undefined,
-        location
-      );
+      const tools = await buildToolMap(ctx.options as Record<string, unknown> | undefined, {
+        ...location,
+        logger: v2Logger,
+      });
 
       await ctx.tool.transform((editor) => {
         const target = editor as unknown as V2ToolEditor;

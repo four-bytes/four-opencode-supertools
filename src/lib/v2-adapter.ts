@@ -79,13 +79,22 @@ export function toV2Registration(
   location: ToolLocation
 ): V2ToolRegistration {
   const schema = tool.schema.object(definition.args);
+  const input = toJsonSchema(definition.args);
+  // Only a schema without required fields genuinely accepts a zero-argument
+  // call, so only there may `undefined` stand in for `{}`.
+  const required = Array.isArray(input.required) ? input.required : [];
+  const acceptsNoArguments = required.length === 0;
 
   return {
     name,
     description: definition.description,
-    input: toJsonSchema(definition.args),
-    execute: async (input, context) => {
-      const args = schema.parse(input ?? {}) as Parameters<typeof definition.execute>[0];
+    input,
+    execute: async (rawInput, context) => {
+      // V2 passes `undefined` when the model calls a tool without arguments.
+      // Everything else — `null` included — reaches the zod object untouched so
+      // an invalid payload fails validation exactly as it does in V1.
+      const payload = rawInput === undefined && acceptsNoArguments ? {} : rawInput;
+      const args = schema.parse(payload) as Parameters<typeof definition.execute>[0];
       const v1Context: ToolContext = {
         sessionID: context.sessionID,
         messageID: context.messageID,

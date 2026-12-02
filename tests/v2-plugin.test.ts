@@ -3,11 +3,24 @@
 
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { tool } from '@opencode-ai/plugin';
+import { spawnSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import supertools from '../src/four-opencode-supertools';
 import { buildToolMap } from '../src/lib/modules/registry';
 import { toV2Registration } from '../src/lib/v2-adapter';
 import type { V2ExecuteContext, V2ToolRegistration } from '../src/lib/v2-adapter';
-import { resetLspRegistry } from '../src/lib/lsp-registry';
+import { getLspRegistry, resetLspRegistry } from '../src/lib/lsp-registry';
+import { mockLspServer } from './helpers';
 
 const phpFixture = new URL('./fixtures/php/composer', import.meta.url).pathname;
 
@@ -34,6 +47,29 @@ function fakeContext(options: Record<string, unknown> = {}) {
   return { context, registered };
 }
 
+/** Spawn one mock LSP client into the process-wide registry and return its handles. */
+function poolFakeClient() {
+  const dir = mkdtempSync(join(tmpdir(), 'supertools-v2-dispose-'));
+  const marker = join(dir, 'exit.marker');
+  const file = join(dir, 'plugin', 'main.fake');
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, '', 'utf8');
+
+  const registry = getLspRegistry(
+    [
+      {
+        id: 'fake',
+        command: ['bun', '-e', mockLspServer(marker)],
+        languageId: 'fake',
+        extensions: ['.fake'],
+      },
+    ],
+    { idleTimeoutMs: -1 }
+  );
+  const resolved = registry.resolveServer(file, { configRoot: dir });
+  return { dir, marker, registry, resolved };
+}
+
 beforeEach(() => resetLspRegistry());
 afterEach(() => resetLspRegistry());
 
@@ -44,11 +80,28 @@ describe('dual V1/V2 default export', () => {
     expect(typeof supertools.server).toBe('function');
   });
 
-  it('returns the dispose cleanup from V2 setup', async () => {
-    const { context } = fakeContext();
-    const cleanup = await supertools.setup(context as never);
-    expect(typeof cleanup).toBe('function');
-    await (cleanup as () => Promise<void>)();
+  it('returns a cleanup that disposes the pooled LSP clients', async () => {
+    const { dir, marker, registry, resolved } = poolFakeClient();
+
+    try {
+      expect(resolved).not.toBeNull();
+      expect(registry.poolSize).toBe(1);
+      expect(existsSync(marker)).toBe(false);
+
+      const { context } = fakeContext();
+      const cleanup = await supertools.setup(context as never);
+      expect(typeof cleanup).toBe('function');
+      // Setup alone leaves running clients alone; only the cleanup shuts them down.
+      expect(registry.poolSize).toBe(1);
+      expect(existsSync(marker)).toBe(false);
+
+      await (cleanup as () => Promise<void>)();
+
+      expect(registry.poolSize).toBe(0);
+      expect(existsSync(marker)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -114,7 +167,7 @@ describe('V2 tool registration', () => {
       required?: string[];
     };
     expect(schema.type).toBe('object');
-    expect(schema.required).toEqual(['command', 'steps']);
+    expect([...(schema.required ?? [])].sort()).toEqual(['command', 'steps']);
     expect(schema.properties.width.default).toBe(120);
     expect(schema.properties.command.anyOf).toHaveLength(2);
     expect(schema.required).not.toContain('width');
@@ -131,6 +184,50 @@ describe('V2 tool registration', () => {
     expect(typeof result?.content).toBe('string');
     expect(result?.content).toContain('a');
     expect(result?.metadata).toBeDefined();
+  });
+
+  it('routes registry diagnostics to the plugin debug log', () => {
+    const home = mkdtempSync(join(tmpdir(), 'supertools-v2-log-'));
+    try {
+      const entry = new URL('../src/four-opencode-supertools.ts', import.meta.url).href;
+      const script = `
+        const { default: supertools } = await import(${JSON.stringify(entry)});
+        await supertools.setup({
+          options: { modules: 'not-an-array' },
+          location: {
+            directory: ${JSON.stringify(phpFixture)},
+            project: { directory: ${JSON.stringify(phpFixture)} },
+          },
+          tool: { transform: async (callback) => { callback({ add() {} }); } },
+        });
+      `;
+      const result = spawnSync('bun', ['-e', script], {
+        env: { ...process.env, HOME: home, CC_DEBUG: 'true' },
+        encoding: 'utf8',
+      });
+      expect(result.status).toBe(0);
+
+      const logDir = join(home, '.cache', 'opencode', 'four-opencode-supertools');
+      const events = readdirSync(logDir)
+        .filter((file) => file.endsWith('.jsonl'))
+        .flatMap((file) =>
+          readFileSync(join(logDir, file), 'utf8')
+            .trim()
+            .split('\n')
+            .map((line) => JSON.parse(line) as Record<string, unknown>)
+        );
+      expect(
+        events.some(
+          (event) =>
+            event.type === 'modules.diagnostic' &&
+            event.level === 'warn' &&
+            typeof event.message === 'string' &&
+            event.message.includes('Invalid "modules" option')
+        )
+      ).toBe(true);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });
 
@@ -153,6 +250,58 @@ describe('V2 adapter', () => {
     });
     const result = await registration.execute({}, executeContext);
     expect(result).toEqual({ content: '7:undefined' });
+  });
+
+  it('rejects a null payload instead of treating it as no arguments', async () => {
+    // Only an all-optional schema distinguishes the two: `null ?? {}` used to
+    // pass validation as a zero-argument call.
+    const definition = tool({
+      description: 'optional probe',
+      args: {
+        text: tool.schema.string().optional(),
+      },
+      async execute(args) {
+        return String(args.text);
+      },
+    });
+
+    const registration = toV2Registration('optional', definition, {
+      directory: phpFixture,
+      worktree: phpFixture,
+    });
+    await expect(registration.execute(null, executeContext)).rejects.toThrow();
+  });
+
+  it('treats undefined as no arguments only when the schema allows a zero-arg call', async () => {
+    const zeroArg = tool({
+      description: 'zero-arg probe',
+      args: {},
+      async execute() {
+        return 'ok';
+      },
+    });
+    const zeroArgRegistration = toV2Registration('zero-arg', zeroArg, {
+      directory: phpFixture,
+      worktree: phpFixture,
+    });
+    await expect(zeroArgRegistration.execute(undefined, executeContext)).resolves.toEqual({
+      content: 'ok',
+    });
+
+    const requiresArgs = tool({
+      description: 'required probe',
+      args: {
+        text: tool.schema.string(),
+      },
+      async execute(args) {
+        return args.text;
+      },
+    });
+    const requiresArgsRegistration = toV2Registration('requires-args', requiresArgs, {
+      directory: phpFixture,
+      worktree: phpFixture,
+    });
+    await expect(requiresArgsRegistration.execute(undefined, executeContext)).rejects.toThrow();
   });
 
   it('maps the captured location and abort signal onto the V1 context', async () => {
