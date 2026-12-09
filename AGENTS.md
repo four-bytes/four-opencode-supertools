@@ -9,12 +9,12 @@
 - Lint: `bun run lint` (`eslint src/ tests/`)
 - Test: `bun test`
 
-## Tool Stack (37 tools, grouped into modules)
-Module bundles: `core` (editing/meta), `search`, `lsp`, `php` (AST), plus `typescript` (requires `lsp`; tsc/Deno lint/check/test), `go`, `rust`, `symfony`, `shopware`, `termlab` (terminal lab; tmux oracle, needs tmux for `term_run`/`trace_replay`/the `tmux` width model), `imagelab` (image lab; pure-TS PNG diff/sampling/compose, Sixel decode, WCAG contrast; opt-in unless golden PNG snapshots exist; no dependency on termlab/core); `doctrine` is reserved for a later issue. See `src/lib/modules/` and `src/modules/`.
+## Tool Stack (39 tools, grouped into modules)
+Module bundles: `core` (editing/meta/quality gate), `search`, `lsp`, `php` (AST), plus `typescript` (requires `lsp`; tsc/Deno lint/check/test), `go`, `rust`, `symfony`, `shopware`, `termlab` (terminal lab; tmux oracle, needs tmux for `term_run`/`trace_replay`/the `tmux` width model), `imagelab` (image lab; pure-TS PNG diff/sampling/compose, Sixel decode, WCAG contrast; opt-in unless golden PNG snapshots exist; no dependency on termlab/core); `doctrine` is reserved for a later issue. See `src/lib/modules/` and `src/modules/`.
 
 ### File Editing (4 tools)
 - `batch_edit` — grep→replace across N files. Saves ~80% tokens vs. grep→read→edit×N
-- `lint_file` — run linter, return errors+warnings. Auto-detects eslint/tsc (`typecheck: true`) / deno lint+check / phpstan/ruff/golangci-lint (Go: package of the file) / cargo clippy (Rust: crate of the file). Saves ~60% tokens
+- `lint_file` — run linter, return errors+warnings. Auto-detects eslint/tsc (`typecheck: true`) / deno lint+check / phpstan/ruff/golangci-lint (Go: package of the file) / cargo clippy (Rust: crate of the file). phpstan/pint prefer the nearest `vendor/bin/` binary. Saves ~60% tokens
 - `run_tests` — run test file, return failures only. Auto-detects bun/phpunit/jest/vitest/go test/cargo test/deno test. Saves ~50% tokens
 - `append_file` — append/prepend text to file. Saves ~95% tokens vs. patch for simple additions
 
@@ -26,6 +26,10 @@ Module bundles: `core` (editing/meta), `search`, `lsp`, `php` (AST), plus `types
 ### Meta-Tools (2 tools)
 - `file_tree` — structured directory listing with sizes. Skips .git/node_modules/vendor by default
 - `solution_confidence` — weighted verification scoring (tests 0.5 + coverage 0.5)
+
+### Quality Gate (2 tools)
+- `gate_run` — run the full local gate once in order (lint → static analysis → Symfony console gate → tests), stop at the first failure and write `.git/four-gate.json` with a tree fingerprint, per-step results, overall state and tool version. `gate.steps` in `.supertools.json` replaces auto-detection; PHP steps use `XDEBUG_MODE=off`
+- `gate_verify` — never runs the gate; recomputes the fingerprint and reports `fresh-green`, `fresh-red`, `stale` or `missing`. A corrupt or absent stamp is `missing`
 
 ### Search (1 tool)
 - `sonar_search` — Perplexity Sonar web search (sonar fast default / sonar-pro opt-in). Returns answer + citations.
@@ -83,7 +87,7 @@ Pure TypeScript (`node:zlib` PNG codec, no new dependency), 16M-pixel cap, image
 - Tools: `src/tools/` — one file per tool, all use `tool()` from `@opencode-ai/plugin`
 - Lib: `src/lib/` — diff-parse.ts, debug-logger.ts, php-parser.ts (shared tree-sitter setup), rust-ssr.ts (rust-analyzer runner, search-match location mapping, `.rs` snapshots and dry-run restore), `twig/` (tolerant Twig scanner, loader/template resolver, block chain), `shopware/` (plugin load order, theme inheritance/view chain, plugin report/lifecycle), `termlab/` (trace parser, tmux oracle, SGR screen model, width models, checksum), `imagelab/` (PNG codec, raster/colour helpers, diff/regions, compose + 5x7 label font, Sixel decoder, palette sampling, WCAG contrast, golden-snapshot detection)
 - Framework: `src/lib/framework/` — Symfony/Shopware detection, `bin/console` runner, and `.supertools.json` config
-- Tests: `tests/` — 826 tests, bun-native
+- Tests: `tests/` — 886 tests, bun-native
 
 ## Dependencies
 - `@opencode-ai/plugin` 1.15.13 (exact pin)

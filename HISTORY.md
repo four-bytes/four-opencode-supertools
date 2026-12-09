@@ -2,6 +2,18 @@
 
 All notable changes to this project. Format follows [Keep a Changelog](https://keepachangelog.com/); versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- `gate_run`: runs the project's full local gate once in order (lint → static analysis → Symfony `bin/console` gate → tests), stops at the first failing step and writes `.git/four-gate.json` with a working-tree fingerprint, per-step results, overall state, timestamp and tool version (#158).
+- `gate_verify`: recomputes the fingerprint without running the gate and reports `fresh-green`, `fresh-red`, `stale` or `missing`; corrupt or absent stamps are `missing` (#158).
+- `.supertools.json` `gate.steps` replaces gate auto-detection when non-empty; steps validate name/command and optional cwd/env/timeoutMs (#158).
+- Tests for fingerprint changes (edit/stage/untracked), verify states, step order and early stop, gate detection, config parsing and project-local phpstan/pint resolution (#158).
+
+### Changed
+- `lint_file` prefers the nearest project-local `vendor/bin/phpstan` (invoked through `php`) and `vendor/bin/pint`, falling back to `phpstan` on `PATH`, and returns a clear install hint when neither exists (#158).
+- Tool count 37 → 39; `core` registers `gate_run` and `gate_verify` alongside the editing and meta tools (#158).
+
 ## [0.17.0] - 2026-11-28
 
 ### Added

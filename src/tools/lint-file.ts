@@ -58,16 +58,24 @@ export function buildLintCommand(
     }
     case 'eslint':
       return { cmd: ['bun', 'x', 'eslint', filePath, '--format', 'stylish'], timeout: 30000 };
-    case 'phpstan':
+    case 'phpstan': {
+      const start = dirname(resolve(moduleRoot ?? process.cwd(), filePath));
+      const vendor = findVendorBinary('phpstan', start);
+      const binary = vendor ? ['php', vendor] : ['phpstan'];
       return {
-        cmd: ['phpstan', 'analyse', filePath, '--error-format=raw', '--no-progress'],
+        cmd: [...binary, 'analyse', filePath, '--error-format=raw', '--no-progress'],
         timeout: 60000,
       };
-    case 'pint':
+    }
+    case 'pint': {
+      const start = dirname(resolve(moduleRoot ?? process.cwd(), filePath));
+      const vendor = findVendorBinary('pint', start);
+      const binary = vendor ? ['php', vendor] : ['php', 'vendor/bin/pint'];
       return {
-        cmd: ['php', 'vendor/bin/pint', filePath, '--test', '--format=json'],
+        cmd: [...binary, filePath, '--test', '--format=json'],
         timeout: 30000,
       };
+    }
     case 'ruff':
       return { cmd: ['ruff', 'check', filePath, '--output-format=concise'], timeout: 30000 };
     case 'clippy':
@@ -106,6 +114,27 @@ export function findTscBinary(
     dir = parent;
   }
   return deps.which('tsc');
+}
+
+/**
+ * Nearest project-local `vendor/bin/<name>` at or above `startDir`.
+ * Callers pass the file's directory; composer installs the binary at the
+ * project root that holds vendor/.
+ */
+export function findVendorBinary(
+  name: string,
+  startDir: string,
+  deps: { exists: (path: string) => boolean } = { exists: (path) => existsSync(path) }
+): string | null {
+  let dir = resolve(startDir);
+  for (;;) {
+    const bin = join(dir, 'vendor', 'bin', name);
+    if (deps.exists(bin)) return bin;
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return null;
 }
 
 async function runCommand(
@@ -460,6 +489,19 @@ Returns structured output: error count, warning count, and formatted error list.
       const linter: LinterType = (linterArg as LinterType) || detectLinter(file_path);
       const absFile = resolve(directory, file_path);
       const isTsJs = TS_JS_EXTENSIONS.has(extname(file_path).toLowerCase());
+
+      // Project-local PHP tools: prefer vendor/bin, fall back to PATH, and
+      // report a clear hint instead of "command not found".
+      if (linter === 'phpstan' || linter === 'pint') {
+        const vendor = findVendorBinary(linter, dirname(absFile));
+        const available =
+          linter === 'phpstan' ? Boolean(vendor ?? Bun.which('phpstan')) : Boolean(vendor);
+        if (!available) {
+          return linter === 'phpstan'
+            ? '⚠️ phpstan not found. Install it in the project (composer require --dev phpstan/phpstan) so vendor/bin/phpstan exists, or put phpstan on PATH.'
+            : '⚠️ pint not found. Install it in the project (composer require --dev laravel/pint) so vendor/bin/pint exists.';
+        }
+      }
 
       // Deno project (auto or explicit): deno lint + deno check, merged.
       if (linter === 'deno') {

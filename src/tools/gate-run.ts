@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2025-2026 Four Bytes
+
+import { tool } from '@opencode-ai/plugin';
+import { logDebugEvent } from '../lib/debug-logger';
+import { loadSupertoolsConfig } from '../lib/framework/config';
+import { detectGateSteps, runGate } from '../lib/gate';
+
+export const gateRunTool = tool({
+  description: `Run the project's full local quality gate once and record the result in .git/four-gate.json.
+
+Detected order: lint → static analysis (phpstan / typecheck / go build + golangci-lint / cargo clippy / deno check) → framework gate (Symfony bin/console commands it lists) → tests. Stops at the first failing step. PHP steps run with XDEBUG_MODE=off.
+
+A non-empty .supertools.json "gate.steps" replaces auto-detection. The stamp records the working-tree fingerprint, per-step results and the tool version, so gate_verify can check it without re-running. Returns one compact line per executed step plus failures only.`,
+
+  args: {
+    directory: tool.schema
+      .string()
+      .optional()
+      .describe(
+        'Project directory to gate (defaults to the tool context directory). Use to gate a foreign repo.'
+      ),
+  },
+
+  async execute(args, ctx) {
+    const directory = (args.directory as string | undefined) ?? ctx.directory;
+    logDebugEvent('gate_run.start', { directory });
+
+    try {
+      const loaded = loadSupertoolsConfig(directory);
+      if (!loaded.ok) {
+        return `Error: ${loaded.error}`;
+      }
+
+      const steps = await detectGateSteps(directory, loaded.config.gate.steps);
+      const result = await runGate(steps, { cwd: directory });
+
+      if (result.error) return `Error: ${result.error}`;
+
+      const width = Math.max(4, ...result.steps.map((step) => step.name.length));
+      const lines: string[] = [];
+      for (const step of result.steps) {
+        const seconds = (step.durationMs / 1000).toFixed(1);
+        lines.push(`  ${step.name.padEnd(width)}  ${step.ok ? 'ok' : 'fail'}  ${seconds}s`);
+        if (!step.ok && step.detail) {
+          for (const detailLine of step.detail.split('\n').slice(-20)) {
+            lines.push(`    ${detailLine}`);
+          }
+        }
+      }
+
+      lines.push(`overall: ${result.overall}`);
+      if (result.stampPath) lines.push(`stamp: ${result.stampPath}`);
+      if (result.stamp) lines.push(`fingerprint: ${result.stamp.fingerprint.slice(0, 12)}`);
+
+      logDebugEvent('gate_run.complete', {
+        directory,
+        overall: result.overall,
+        steps: result.steps.length,
+      });
+      return lines.join('\n');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      logDebugEvent('gate_run.error', { directory, error: message });
+      return `Error: ${message}`;
+    }
+  },
+});

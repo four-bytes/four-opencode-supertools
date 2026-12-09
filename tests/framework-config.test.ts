@@ -29,6 +29,7 @@ describe('loadSupertoolsConfig', () => {
         twig: { tags: {}, discovery: { vendor: false, maxFiles: 3000 } },
         lsp: { idleTimeoutMs: null, servers: [] },
         modules: { include: [], exclude: [] },
+        gate: { steps: [] },
       });
       expect(result.path).toBeNull();
     }
@@ -247,5 +248,80 @@ describe('loadSupertoolsConfig — modules', () => {
     const result = loadSupertoolsConfig(dir);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.key).toBe('modules.exclude');
+  });
+});
+
+describe('loadSupertoolsConfig — gate', () => {
+  it('defaults gate steps to an empty array', () => {
+    writeConfig('{"modules":{"include":[]}}');
+    const result = loadSupertoolsConfig(dir);
+    expect(result.ok && result.config.gate).toEqual({ steps: [] });
+  });
+
+  it('parses valid gate.steps with cwd, env and timeoutMs', () => {
+    writeConfig(
+      JSON.stringify({
+        gate: {
+          steps: [
+            { name: 'lint', command: ['bun', 'run', 'lint'] },
+            {
+              name: 'phpstan',
+              command: ['php', 'vendor/bin/phpstan', 'analyse'],
+              cwd: '/tmp/project',
+              env: { XDEBUG_MODE: 'off' },
+              timeoutMs: 120000,
+            },
+          ],
+        },
+      })
+    );
+
+    const result = loadSupertoolsConfig(dir);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.config.gate.steps).toHaveLength(2);
+      expect(result.config.gate.steps[1]).toEqual({
+        name: 'phpstan',
+        command: ['php', 'vendor/bin/phpstan', 'analyse'],
+        cwd: '/tmp/project',
+        env: { XDEBUG_MODE: 'off' },
+        timeoutMs: 120000,
+      });
+    }
+  });
+
+  it('rejects a non-array gate.steps and names the key', () => {
+    writeConfig('{"gate":{"steps":"lint"}}');
+    const result = loadSupertoolsConfig(dir);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.key).toBe('gate.steps');
+  });
+
+  it('rejects a step without a command and names the key', () => {
+    writeConfig('{"gate":{"steps":[{"name":"lint"}]}}');
+    const result = loadSupertoolsConfig(dir);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.key).toBe('gate.steps[0].command');
+  });
+
+  it('rejects an empty command and names the key', () => {
+    writeConfig('{"gate":{"steps":[{"name":"lint","command":[]}]}}');
+    const result = loadSupertoolsConfig(dir);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.key).toBe('gate.steps[0].command');
+  });
+
+  it('rejects a non-string env value and names the key', () => {
+    writeConfig('{"gate":{"steps":[{"name":"x","command":["true"],"env":{"A":5}}]}}');
+    const result = loadSupertoolsConfig(dir);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.key).toBe('gate.steps[0].env.A');
+  });
+
+  it('rejects a non-positive timeoutMs and names the key', () => {
+    writeConfig('{"gate":{"steps":[{"name":"x","command":["true"],"timeoutMs":0}]}}');
+    const result = loadSupertoolsConfig(dir);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.key).toBe('gate.steps[0].timeoutMs');
   });
 });

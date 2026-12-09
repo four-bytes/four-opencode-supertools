@@ -17,6 +17,8 @@ export const coreModule: ModuleDefinition = {
       { batchPatchTool },
       { fileTreeTool },
       { solutionConfidenceTool },
+      { gateRunTool },
+      { gateVerifyTool },
     ] = await Promise.all([
       import('../tools/batch-edit'),
       import('../tools/lint-file'),
@@ -27,6 +29,8 @@ export const coreModule: ModuleDefinition = {
       import('../tools/batch-patch'),
       import('../tools/file-tree'),
       import('../tools/solution-confidence'),
+      import('../tools/gate-run'),
+      import('../tools/gate-verify'),
     ]);
 
     return {
@@ -39,6 +43,8 @@ export const coreModule: ModuleDefinition = {
       batch_patch: batchPatchTool,
       file_tree: fileTreeTool,
       solution_confidence: solutionConfidenceTool,
+      gate_run: gateRunTool,
+      gate_verify: gateVerifyTool,
     };
   },
 };
