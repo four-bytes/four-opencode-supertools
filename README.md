@@ -180,7 +180,7 @@ PHP steps run with `XDEBUG_MODE=off`.
 {
   "version": 1,
   "tool": "gate_run",
-  "toolVersion": "0.17.0",
+  "toolVersion": "0.18.0",
   "fingerprint": "<sha256>",
   "head": "<sha|null>",
   "gatedAt": "2026-12-09T12:00:00.000Z",

@@ -4,6 +4,8 @@ All notable changes to this project. Format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-09
+
 ### Added
 - `gate_run`: runs the project's full local gate once in order (lint → static analysis → Symfony `bin/console` gate → tests), stops at the first failing step and writes `.git/four-gate.json` with a working-tree fingerprint, per-step results, overall state, timestamp and tool version (#158).
 - `gate_verify`: recomputes the fingerprint without running the gate and reports `fresh-green`, `fresh-red`, `stale` or `missing`; corrupt or absent stamps are `missing` (#158).
