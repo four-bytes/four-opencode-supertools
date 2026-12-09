@@ -8,9 +8,9 @@ Token-efficient supertools for opencode agents. Each tool saves significant toke
 
 ## Tools
 
-The plugin registers up to **37 tools**, grouped into selectable modules (see
+The plugin registers up to **39 tools**, grouped into selectable modules (see
 [Modules](#modules)). The default `"modules": "auto"` registers every tool that
-applies to the project — 22 for a Symfony PHP project, plus 6 Terminal Lab tools
+applies to the project — 24 for a Symfony PHP project, plus 6 Terminal Lab tools
 when a TUI is detected and 6 Image Lab tools when golden PNG snapshots are
 detected (or via explicit `"modules": ["imagelab"]`). This table mirrors the
 authoritative tool stack in [AGENTS.md](AGENTS.md).
@@ -38,6 +38,13 @@ authoritative tool stack in [AGENTS.md](AGENTS.md).
 | ------------------------- | ------------------------------------------------------------------------ |
 | **`file_tree`**           | Structured directory listing with sizes (skips .git/node_modules/vendor) |
 | **`solution_confidence`** | Score a fix by running the test suite + git blast-radius check directly  |
+
+### Quality Gate (2)
+
+| Tool               | Description                                                                    |
+| ------------------ | ------------------------------------------------------------------------------ |
+| **`gate_run`**     | Run the full local gate once in order, stop at the first red, write the stamp  |
+| **`gate_verify`**  | Recompute the fingerprint and report fresh-green / fresh-red / stale / missing |
 
 ### Search (1)
 
@@ -134,7 +141,7 @@ Search and replace across multiple files matching a glob pattern.
 
 ### `lint_file`
 
-Run appropriate linter on a file and return only errors/warnings. For `.go` files golangci-lint (v2) lints the file's package from the nearest `go.mod`; `govet` and `staticcheck` are part of its standard set. For `.rs` files `cargo clippy --all-targets` lints the crate including tests, benches and examples from the nearest `Cargo.toml`; diagnostic paths are normalised against the Cargo workspace root and filtered to the exact file (no basename matching). For `.ts`/`.tsx`/`.js`/`.jsx`/`.mjs`/`.cjs` files ESLint runs, or `deno lint --json` + `deno check` in a Deno project (`deno.json`/`deno.jsonc`); `typecheck: true` additionally runs `tsc --noEmit -p <nearest tsconfig>` and merges the file's diagnostics with the linter output (`linter: "tsc"` runs only the type-check).
+Run appropriate linter on a file and return only errors/warnings. For `.go` files golangci-lint (v2) lints the file's package from the nearest `go.mod`; `govet` and `staticcheck` are part of its standard set. For `.rs` files `cargo clippy --all-targets` lints the crate including tests, benches and examples from the nearest `Cargo.toml`; diagnostic paths are normalised against the Cargo workspace root and filtered to the exact file (no basename matching). For `.ts`/`.tsx`/`.js`/`.jsx`/`.mjs`/`.cjs` files ESLint runs, or `deno lint --json` + `deno check` in a Deno project (`deno.json`/`deno.jsonc`); `typecheck: true` additionally runs `tsc --noEmit -p <nearest tsconfig>` and merges the file's diagnostics with the linter output (`linter: "tsc"` runs only the type-check). For `.php` files the nearest project-local `vendor/bin/phpstan` (or `vendor/bin/pint`) is preferred and invoked through `php`, falling back to `phpstan` on `PATH`; when neither exists the tool returns an install hint.
 
 **Parameters:**
 
@@ -151,6 +158,63 @@ Run tests for a specific file and return only failures. In a Go module (`go.mod`
 - `test_file` (string) — Test file to run
 - `filter` (string, optional) — Test name pattern
 - `framework` (string, optional) — `bun`, `phpunit`, `jest`, `vitest`, `go`, `cargo`, `deno`, or `auto`
+
+### `gate_run`
+
+Run the project's full local quality gate once and write the result to `.git/four-gate.json`. Steps run in order and stop at the first failure:
+
+1. **lint** — `package.json` `scripts.lint` → `bun run lint`; else Deno → `deno lint .`; else PHP + `vendor/bin/pint` → `php vendor/bin/pint --test`.
+2. **static analysis** — PHP + `vendor/bin/phpstan` → `php vendor/bin/phpstan analyse --no-progress`; TS `scripts.typecheck` → `bun run typecheck`, else tsconfig → `bun x tsc --noEmit`; Deno → `deno check <export entry>`; Go → `go build ./...` + `golangci-lint run ./...` (when installed); Rust → `cargo clippy --all-targets`.
+3. **framework gate** — only when `bin/console` exists: `cache:clear`, `lint:container`, `lint:yaml`, `lint:twig`, `lint:xliff`, skipping commands the console does not list.
+4. **tests** — PHPUnit / `deno test` / `go test ./...` / `cargo test` / Vitest / Jest / `bun test`.
+
+PHP steps run with `XDEBUG_MODE=off`.
+
+**Parameters:** `directory` (optional) — project directory, defaults to the tool context.
+
+**Output:** one line per executed step (`  <name>  ok|fail  <seconds>s`), failure details only (tail ≤ 20 lines), then overall, stamp path and fingerprint prefix.
+
+**Stamp:** `.git/four-gate.json`
+
+```json
+{
+  "version": 1,
+  "tool": "gate_run",
+  "toolVersion": "0.18.0",
+  "fingerprint": "<sha256>",
+  "head": "<sha|null>",
+  "gatedAt": "2026-12-09T12:00:00.000Z",
+  "overall": "green",
+  "steps": [{ "name": "lint", "ok": true, "durationMs": 812, "exitCode": 0 }]
+}
+```
+
+The fingerprint is SHA-256 over `HEAD`, `git diff HEAD --binary` and every untracked, non-ignored file (path + bytes), so any edit or new file invalidates it.
+
+**Config override** in `.supertools.json` (non-empty replaces auto-detection completely):
+
+```json
+{
+  "gate": {
+    "steps": [
+      { "name": "lint", "command": ["bun", "run", "lint"] },
+      { "name": "tests", "command": ["bun", "test"], "timeoutMs": 120000,
+        "env": { "CI": "1" } }
+    ]
+  }
+}
+```
+
+### `gate_verify`
+
+Never runs the gate. Recomputes the working-tree fingerprint and compares it with `.git/four-gate.json`. The result starts with the state token:
+
+- `fresh-green` — stamp matches and the gated tree is green
+- `fresh-red` — stamp matches but the gate was red
+- `stale` — the tree changed since the stamp
+- `missing` — no valid stamp (or corrupt JSON)
+
+**Parameters:** `directory` (optional) — project directory, defaults to the tool context.
 
 ### `sonar_search`
 
@@ -784,7 +848,7 @@ Tools are grouped into modules that are selected per project. Configure them in
 
 | Module     | Tools                                         | Auto-detected by                       |
 | ---------- | --------------------------------------------- | -------------------------------------- |
-| `core`     | 9 file-editing and meta tools                 | always on                              |
+| `core`     | 11 file-editing, meta and quality-gate tools  | always on                              |
 | `search`   | `sonar_search`                                | always on in auto mode                 |
 | `lsp`      | `file_outline`, `lsp_hover`, `lsp_references`, `lsp_code_action`, `lsp_diagnostics` | always on in auto mode |
 | `typescript` | `rename_symbol` (via LSP; tsc/Deno support lives in `lint_file`/`run_tests`) | `tsconfig.json`, `package.json`, `deno.json(c)` |

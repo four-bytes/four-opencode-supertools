@@ -1,0 +1,566 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2025-2026 Four Bytes
+
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import packageJson from '../../package.json';
+import { findVendorBinary } from '../tools/lint-file';
+import { detectFramework } from '../tools/run-tests';
+import { findDenoRoot, findTsconfigRoot } from './ts-module';
+
+export interface GateStep {
+  name: string;
+  command: string[];
+  cwd?: string;
+  env?: Record<string, string>;
+  timeoutMs?: number;
+}
+
+export interface GateStepResult {
+  name: string;
+  ok: boolean;
+  durationMs: number;
+  exitCode: number | null;
+  detail?: string;
+}
+
+export interface GateStamp {
+  version: 1;
+  tool: string;
+  toolVersion: string;
+  fingerprint: string;
+  head: string | null;
+  gatedAt: string;
+  overall: 'green' | 'red';
+  steps: GateStepResult[];
+}
+
+export type GateVerifyState = 'fresh-green' | 'fresh-red' | 'stale' | 'missing';
+
+/** Honest tool version, bundled from package.json at build time. */
+export const GATE_TOOL_VERSION: string = packageJson.version;
+
+export const GATE_TOOL_NAME = 'gate_run';
+export const GATE_STAMP_FILE = 'four-gate.json';
+
+const DEFAULT_STEP_TIMEOUT_MS = 600_000;
+const TAIL_LINES = 20;
+
+interface GitResult {
+  ok: boolean;
+  exitCode: number | null;
+  stdout: Uint8Array;
+  stderr: string;
+}
+
+const decoder = new TextDecoder();
+
+async function runGit(cwd: string, args: string[]): Promise<GitResult> {
+  try {
+    const proc = Bun.spawn(['git', ...args], {
+      cwd,
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const [out, err] = await Promise.all([
+      new Response(proc.stdout).arrayBuffer(),
+      new Response(proc.stderr).text(),
+    ]);
+    const exitCode = await proc.exited;
+    return { ok: exitCode === 0, exitCode, stdout: new Uint8Array(out), stderr: err };
+  } catch (error) {
+    return {
+      ok: false,
+      exitCode: null,
+      stdout: new Uint8Array(),
+      stderr: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+function gitText(result: GitResult): string {
+  return decoder.decode(result.stdout);
+}
+
+/** Absolute git directory for `cwd`, or null when it is not a git repository. */
+export async function findGitDir(cwd: string): Promise<string | null> {
+  if (!existsSync(cwd)) return null;
+  const result = await runGit(cwd, ['rev-parse', '--git-dir']);
+  if (!result.ok) return null;
+  const raw = gitText(result).trim();
+  if (!raw) return null;
+  return resolve(cwd, raw);
+}
+
+/**
+ * SHA-256 over HEAD, `git diff HEAD --binary` and every untracked non-ignored
+ * file (path + bytes). Any edit, stage or new file changes the hash; recomputing
+ * without changes is stable.
+ */
+export async function computeTreeFingerprint(cwd: string): Promise<string> {
+  const hash = createHash('sha256');
+
+  const headResult = await runGit(cwd, ['rev-parse', '--verify', 'HEAD']);
+  const head = headResult.ok ? gitText(headResult).trim() : null;
+  hash.update(Buffer.from(`head:${head ?? 'none'}\n`, 'utf8'));
+
+  if (head) {
+    const diff = await runGit(cwd, ['diff', 'HEAD', '--binary']);
+    hash.update(Buffer.from(diff.stdout));
+  } else {
+    const unstaged = await runGit(cwd, ['diff', '--binary']);
+    hash.update(Buffer.from(unstaged.stdout));
+    const staged = await runGit(cwd, ['diff', '--cached', '--binary']);
+    hash.update(Buffer.from(staged.stdout));
+  }
+
+  const untracked = await runGit(cwd, ['ls-files', '--others', '--exclude-standard', '-z']);
+  const paths = gitText(untracked)
+    .split('\0')
+    .filter((path) => path.length > 0)
+    .sort();
+
+  for (const relPath of paths) {
+    hash.update(Buffer.from(`${relPath}\0`, 'utf8'));
+    let bytes: Uint8Array;
+    try {
+      bytes = readFileSync(resolve(cwd, relPath));
+    } catch {
+      // A directory/symlink target that cannot be read still hashes its path.
+      bytes = new Uint8Array();
+    }
+    hash.update(Buffer.from(bytes));
+    hash.update(Buffer.from('\0'));
+  }
+
+  return hash.digest('hex');
+}
+
+export async function readHead(cwd: string): Promise<string | null> {
+  const result = await runGit(cwd, ['rev-parse', '--verify', 'HEAD']);
+  if (!result.ok) return null;
+  const value = gitText(result).trim();
+  return value.length > 0 ? value : null;
+}
+
+export function stampPath(gitDir: string): string {
+  return join(gitDir, GATE_STAMP_FILE);
+}
+
+function isStamp(value: unknown): value is GateStamp {
+  if (typeof value !== 'object' || value === null) return false;
+  const stamp = value as Record<string, unknown>;
+  return (
+    stamp.version === 1 &&
+    typeof stamp.tool === 'string' &&
+    typeof stamp.toolVersion === 'string' &&
+    typeof stamp.fingerprint === 'string' &&
+    (stamp.head === null || typeof stamp.head === 'string') &&
+    typeof stamp.gatedAt === 'string' &&
+    (stamp.overall === 'green' || stamp.overall === 'red') &&
+    Array.isArray(stamp.steps)
+  );
+}
+
+/** Read the stamp; corrupt or unreadable content returns null. */
+export function readStamp(gitDir: string): GateStamp | null {
+  let raw: string;
+  try {
+    raw = readFileSync(stampPath(gitDir), 'utf8');
+  } catch {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return isStamp(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeStamp(gitDir: string, stamp: GateStamp): void {
+  writeFileSync(stampPath(gitDir), `${JSON.stringify(stamp, null, 2)}\n`, 'utf8');
+}
+
+export async function verifyStamp(
+  cwd: string
+): Promise<{ state: GateVerifyState; stamp: GateStamp | null }> {
+  const gitDir = await findGitDir(cwd);
+  if (!gitDir) return { state: 'missing', stamp: null };
+
+  const stamp = readStamp(gitDir);
+  if (!stamp) return { state: 'missing', stamp: null };
+
+  const fingerprint = await computeTreeFingerprint(cwd);
+  if (fingerprint !== stamp.fingerprint) return { state: 'stale', stamp };
+
+  return { state: stamp.overall === 'green' ? 'fresh-green' : 'fresh-red', stamp };
+}
+
+// ---------------------------------------------------------------------------
+// Gate detection
+// ---------------------------------------------------------------------------
+
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function readJson<T>(path: string): T | null {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8')) as T;
+  } catch {
+    return null;
+  }
+}
+
+interface PackageJsonShape {
+  scripts?: Record<string, string>;
+}
+
+function readPackage(dir: string): PackageJsonShape | null {
+  return readJson<PackageJsonShape>(join(dir, 'package.json'));
+}
+
+function denoEntry(root: string): string | null {
+  for (const name of ['deno.json', 'deno.jsonc']) {
+    const path = join(root, name);
+    if (!isFile(path)) continue;
+    const json = readJson<{ exports?: unknown }>(path);
+    const exportsField = json?.exports;
+    if (typeof exportsField === 'string' && exportsField.length > 0) return exportsField;
+    if (typeof exportsField === 'object' && exportsField !== null) {
+      for (const value of Object.values(exportsField as Record<string, unknown>)) {
+        if (typeof value === 'string' && value.length > 0) return value;
+      }
+    }
+  }
+  for (const candidate of ['mod.ts', 'main.ts', 'src/main.ts']) {
+    if (isFile(join(root, candidate))) return candidate;
+  }
+  return null;
+}
+
+async function listConsoleCommands(consolePath: string, cwd: string): Promise<Set<string>> {
+  const commands = new Set<string>();
+  try {
+    const proc = Bun.spawn(['php', consolePath, 'list', '--format=json'], {
+      cwd,
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const [out] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ]);
+    const exitCode = await proc.exited;
+    if (exitCode !== 0) return commands;
+
+    const parsing = JSON.parse(out) as { commands?: Array<{ name?: unknown }> };
+    if (!Array.isArray(parsing.commands)) return commands;
+    for (const command of parsing.commands) {
+      if (typeof command.name === 'string') commands.add(command.name);
+    }
+  } catch {
+    // An unreadable console command list means the framework gate is skipped.
+  }
+  return commands;
+}
+
+function cloneStep(step: GateStep): GateStep {
+  return {
+    name: step.name,
+    command: [...step.command],
+    ...(step.cwd !== undefined ? { cwd: step.cwd } : {}),
+    ...(step.env !== undefined ? { env: { ...step.env } } : {}),
+    ...(step.timeoutMs !== undefined ? { timeoutMs: step.timeoutMs } : {}),
+  };
+}
+
+/**
+ * Detect the ordered gate steps for `cwd`. A non-empty `configSteps` replaces
+ * auto-detection completely.
+ */
+export async function detectGateSteps(cwd: string, configSteps?: GateStep[]): Promise<GateStep[]> {
+  if (configSteps && configSteps.length > 0) return configSteps.map(cloneStep);
+
+  const dir = resolve(cwd);
+  const steps: GateStep[] = [];
+
+  const isPhp = isFile(join(dir, 'composer.json'));
+  const denoRoot = findDenoRoot(dir);
+  const isDeno = denoRoot !== null;
+  const isGo = isFile(join(dir, 'go.mod'));
+  const isRust = isFile(join(dir, 'Cargo.toml'));
+  const isTs = findTsconfigRoot(dir) !== null || isFile(join(dir, 'package.json'));
+
+  const pkg = readPackage(dir);
+  const scripts = pkg?.scripts ?? {};
+  const hasLintScript = typeof scripts.lint === 'string' && scripts.lint.trim().length > 0;
+
+  const vendorPint = isPhp ? findVendorBinary('pint', dir) : null;
+  const vendorPhpstan = isPhp ? findVendorBinary('phpstan', dir) : null;
+  const vendorPhpunit = isPhp ? findVendorBinary('phpunit', dir) : null;
+
+  // 1. Lint
+  if (hasLintScript) {
+    steps.push({ name: 'lint', command: ['bun', 'run', 'lint'], cwd: dir });
+  } else if (isDeno && denoRoot) {
+    steps.push({ name: 'lint', command: ['deno', 'lint', '.'], cwd: denoRoot });
+  } else if (isPhp && vendorPint) {
+    steps.push({
+      name: 'lint',
+      command: ['php', vendorPint, '--test'],
+      cwd: dir,
+      env: { XDEBUG_MODE: 'off' },
+    });
+  }
+
+  // 2. Static analysis
+  if (isPhp) {
+    if (vendorPhpstan) {
+      steps.push({
+        name: 'phpstan',
+        command: ['php', vendorPhpstan, 'analyse', '--no-progress'],
+        cwd: dir,
+        env: { XDEBUG_MODE: 'off' },
+      });
+    }
+  } else if (isDeno && denoRoot) {
+    const entry = denoEntry(denoRoot);
+    if (entry) {
+      steps.push({ name: 'typecheck', command: ['deno', 'check', entry], cwd: denoRoot });
+    }
+  } else if (isGo) {
+    steps.push({ name: 'go-build', command: ['go', 'build', './...'], cwd: dir });
+    if (Bun.which('golangci-lint')) {
+      steps.push({ name: 'golangci', command: ['golangci-lint', 'run', './...'], cwd: dir });
+    }
+  } else if (isRust) {
+    steps.push({
+      name: 'clippy',
+      command: ['cargo', 'clippy', '--all-targets'],
+      cwd: dir,
+      timeoutMs: 300_000,
+    });
+  } else if (isTs) {
+    if (typeof scripts.typecheck === 'string' && scripts.typecheck.trim().length > 0) {
+      steps.push({ name: 'typecheck', command: ['bun', 'run', 'typecheck'], cwd: dir });
+    } else if (findTsconfigRoot(dir)) {
+      steps.push({ name: 'typecheck', command: ['bun', 'x', 'tsc', '--noEmit'], cwd: dir });
+    }
+  }
+
+  // 3. Framework gate (Symfony) only when bin/console exists.
+  const consolePath = join(dir, 'bin', 'console');
+  if (isFile(consolePath)) {
+    const available = await listConsoleCommands(consolePath, dir);
+    for (const command of [
+      'cache:clear',
+      'lint:container',
+      'lint:yaml',
+      'lint:twig',
+      'lint:xliff',
+    ]) {
+      if (!available.has(command)) continue;
+      steps.push({
+        name: `symfony:${command}`,
+        command: ['php', consolePath, command],
+        cwd: dir,
+        env: { XDEBUG_MODE: 'off' },
+      });
+    }
+  }
+
+  // 4. Tests
+  if (isPhp) {
+    if (vendorPhpunit) {
+      steps.push({
+        name: 'tests',
+        command: ['php', vendorPhpunit, '--no-coverage'],
+        cwd: dir,
+        env: { XDEBUG_MODE: 'off' },
+      });
+    }
+  } else if (isDeno && denoRoot) {
+    steps.push({ name: 'tests', command: ['deno', 'test'], cwd: denoRoot });
+  } else if (isGo) {
+    steps.push({ name: 'tests', command: ['go', 'test', './...'], cwd: dir });
+  } else if (isRust) {
+    steps.push({ name: 'tests', command: ['cargo', 'test'], cwd: dir, timeoutMs: 600_000 });
+  } else {
+    const framework = detectFramework(dir);
+    if (framework === 'vitest') {
+      steps.push({ name: 'tests', command: ['bun', 'x', 'vitest', 'run'], cwd: dir });
+    } else if (framework === 'jest') {
+      steps.push({ name: 'tests', command: ['bun', 'x', 'jest'], cwd: dir });
+    } else {
+      steps.push({ name: 'tests', command: ['bun', 'test'], cwd: dir });
+    }
+  }
+
+  return steps;
+}
+
+// ---------------------------------------------------------------------------
+// Running
+// ---------------------------------------------------------------------------
+
+export interface GateCommandOptions {
+  cwd: string;
+  env: Record<string, string>;
+  timeoutMs: number;
+}
+
+export interface GateCommandResult {
+  exitCode: number | null;
+  output: string;
+}
+
+export type GateRunner = (
+  command: string[],
+  options: GateCommandOptions
+) => Promise<GateCommandResult>;
+
+export const defaultGateRunner: GateRunner = async (command, options) => {
+  const proc = Bun.spawn(command, {
+    cwd: options.cwd,
+    env: options.env,
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+
+  let killTimer: ReturnType<typeof setTimeout> | undefined;
+  const timer = setTimeout(() => {
+    proc.kill();
+    killTimer = setTimeout(() => {
+      proc.kill(9);
+    }, 1000);
+  }, options.timeoutMs);
+
+  try {
+    const [stdout, stderr] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ]);
+    const exitCode = await proc.exited;
+    return { exitCode, output: `${stdout}${stderr}` };
+  } finally {
+    clearTimeout(timer);
+    if (killTimer !== undefined) clearTimeout(killTimer);
+  }
+};
+
+export interface GateRunOptions {
+  cwd: string;
+  runner?: GateRunner;
+  toolVersion?: string;
+  now?: () => Date;
+}
+
+export interface GateRunResult {
+  overall: 'green' | 'red';
+  steps: GateStepResult[];
+  stamp: GateStamp | null;
+  stampPath: string | null;
+  error?: string;
+}
+
+function tail(text: string, lines = TAIL_LINES): string {
+  const parts = text.replace(/\r\n/g, '\n').split('\n');
+  while (parts.length > 0 && parts[parts.length - 1].trim() === '') parts.pop();
+  return parts.slice(-lines).join('\n');
+}
+
+export async function runGate(steps: GateStep[], options: GateRunOptions): Promise<GateRunResult> {
+  const gitDir = await findGitDir(options.cwd);
+  if (!gitDir) {
+    return {
+      overall: 'red',
+      steps: [],
+      stamp: null,
+      stampPath: null,
+      error: `Not a git repository: ${options.cwd}`,
+    };
+  }
+
+  let fingerprint: string;
+  let head: string | null;
+  try {
+    fingerprint = await computeTreeFingerprint(options.cwd);
+    head = await readHead(options.cwd);
+  } catch (error) {
+    return {
+      overall: 'red',
+      steps: [],
+      stamp: null,
+      stampPath: null,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+
+  const runner = options.runner ?? defaultGateRunner;
+  const results: GateStepResult[] = [];
+
+  for (const step of steps) {
+    const startedAt = Date.now();
+    let exitCode: number | null;
+    let output: string;
+
+    try {
+      const result = await runner(step.command, {
+        cwd: step.cwd ?? options.cwd,
+        env: { ...(process.env as Record<string, string>), ...(step.env ?? {}) },
+        timeoutMs: step.timeoutMs ?? DEFAULT_STEP_TIMEOUT_MS,
+      });
+      exitCode = result.exitCode;
+      output = result.output;
+    } catch (error) {
+      exitCode = null;
+      output = error instanceof Error ? error.message : String(error);
+    }
+
+    const durationMs = Date.now() - startedAt;
+    const ok = exitCode === 0;
+    const stepResult: GateStepResult = {
+      name: step.name,
+      ok,
+      durationMs,
+      exitCode,
+      ...(ok ? {} : { detail: tail(output) }),
+    };
+    results.push(stepResult);
+
+    if (!ok) break;
+  }
+
+  const overall: 'green' | 'red' = results.every((step) => step.ok) ? 'green' : 'red';
+  const stamp: GateStamp = {
+    version: 1,
+    tool: GATE_TOOL_NAME,
+    toolVersion: options.toolVersion ?? GATE_TOOL_VERSION,
+    fingerprint,
+    head,
+    gatedAt: (options.now ?? (() => new Date()))().toISOString(),
+    overall,
+    steps: results,
+  };
+
+  try {
+    writeStamp(gitDir, stamp);
+  } catch (error) {
+    return {
+      overall,
+      steps: results,
+      stamp: null,
+      stampPath: null,
+      error: `Could not write stamp: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+
+  return { overall, steps: results, stamp, stampPath: stampPath(gitDir) };
+}

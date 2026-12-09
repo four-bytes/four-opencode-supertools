@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2025-2026 Four Bytes
+
+import { tool } from '@opencode-ai/plugin';
+import { logDebugEvent } from '../lib/debug-logger';
+import { verifyStamp } from '../lib/gate';
+
+export const gateVerifyTool = tool({
+  description: `Verify a gate_run stamp without running the gate.
+
+Recomputes the working-tree fingerprint and compares it with .git/four-gate.json. The first word of the result is the state: fresh-green, fresh-red, stale or missing. Corrupt or absent stamps report missing.`,
+
+  args: {
+    directory: tool.schema
+      .string()
+      .optional()
+      .describe(
+        'Project directory to verify (defaults to the tool context directory). Use to verify a foreign repo.'
+      ),
+  },
+
+  async execute(args, ctx) {
+    const directory = (args.directory as string | undefined) ?? ctx.directory;
+    logDebugEvent('gate_verify.start', { directory });
+
+    const { state, stamp } = await verifyStamp(directory);
+    const prefix = stamp ? stamp.fingerprint.slice(0, 12) : '';
+
+    switch (state) {
+      case 'fresh-green':
+        return `fresh-green — fingerprint ${prefix}, gated ${stamp?.gatedAt}`;
+      case 'fresh-red':
+        return `fresh-red — fingerprint ${prefix}, gated ${stamp?.gatedAt}`;
+      case 'stale':
+        return `stale — working tree changed since ${stamp?.gatedAt} (stamp ${prefix})`;
+      default:
+        return 'missing — no valid .git/four-gate.json stamp';
+    }
+  },
+});

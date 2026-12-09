@@ -3,6 +3,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import type { GateStep } from '../gate';
 import type { RootStrategy } from '../lsp-roots';
 
 export interface LspServerOverride {
@@ -40,10 +41,16 @@ export interface ModuleSelectionConfig {
   exclude: string[];
 }
 
+export interface GateConfig {
+  /** Custom gate steps; a non-empty list replaces auto-detection. */
+  steps: GateStep[];
+}
+
 export interface SupertoolsConfig {
   twig: { tags: Record<string, string>; discovery: TwigDiscoveryConfig };
   lsp: LspConfig;
   modules: ModuleSelectionConfig;
+  gate: GateConfig;
 }
 
 export const DEFAULT_TWIG_MAX_FILES = 3000;
@@ -94,6 +101,7 @@ function defaults(): SupertoolsConfig {
     twig: { tags: {}, discovery: defaultDiscovery() },
     lsp: { idleTimeoutMs: null, servers: [] },
     modules: defaultModules(),
+    gate: { steps: [] },
   });
 }
 
@@ -296,6 +304,79 @@ function parseModules(value: unknown, path: string): ParseOk<ModuleSelectionConf
   return { ok: true, value: selection };
 }
 
+function parseGateStep(
+  raw: unknown,
+  index: number,
+  path: string
+): ParseOk<GateStep> | ParseFailure {
+  const key = `gate.steps[${index}]`;
+  if (!isPlainObject(raw)) return fail(path, key, `Expected "${key}" to be a JSON object`);
+  if (typeof raw.name !== 'string' || raw.name.length === 0) {
+    return fail(path, `${key}.name`, `Expected "${key}.name" to be a non-empty string`);
+  }
+
+  const command = parseStringArray(raw.command, `${key}.command`, path);
+  if (!command.ok) return command;
+  if (command.value.length === 0) {
+    return fail(path, `${key}.command`, `Expected "${key}.command" to be a non-empty string array`);
+  }
+
+  const step: GateStep = { name: raw.name, command: command.value };
+
+  if (raw.cwd !== undefined) {
+    if (typeof raw.cwd !== 'string') {
+      return fail(path, `${key}.cwd`, `Expected "${key}.cwd" to be a string`);
+    }
+    step.cwd = raw.cwd;
+  }
+
+  if (raw.env !== undefined) {
+    if (!isPlainObject(raw.env)) {
+      return fail(path, `${key}.env`, `Expected "${key}.env" to be a JSON object`);
+    }
+    const env: Record<string, string> = {};
+    for (const [name, value] of Object.entries(raw.env)) {
+      if (typeof value !== 'string') {
+        return fail(path, `${key}.env.${name}`, `Expected "${key}.env.${name}" to be a string`);
+      }
+      env[name] = value;
+    }
+    step.env = env;
+  }
+
+  if (raw.timeoutMs !== undefined) {
+    if (
+      typeof raw.timeoutMs !== 'number' ||
+      !Number.isFinite(raw.timeoutMs) ||
+      raw.timeoutMs <= 0
+    ) {
+      return fail(path, `${key}.timeoutMs`, `Expected "${key}.timeoutMs" to be a positive number`);
+    }
+    step.timeoutMs = Math.floor(raw.timeoutMs);
+  }
+
+  return { ok: true, value: step };
+}
+
+function parseGate(value: unknown, path: string): ParseOk<GateConfig> | ParseFailure {
+  if (value === undefined) return { ok: true, value: { steps: [] } };
+  if (!isPlainObject(value)) return fail(path, 'gate', 'Expected "gate" to be a JSON object');
+
+  const steps: GateStep[] = [];
+  if (value.steps !== undefined) {
+    if (!Array.isArray(value.steps)) {
+      return fail(path, 'gate.steps', 'Expected "gate.steps" to be an array');
+    }
+    for (let index = 0; index < value.steps.length; index++) {
+      const parsed = parseGateStep(value.steps[index], index, path);
+      if (!parsed.ok) return parsed;
+      steps.push(parsed.value);
+    }
+  }
+
+  return { ok: true, value: { steps } };
+}
+
 function load(root: string): ConfigLoadResult {
   const path = join(root, '.supertools.json');
   if (!existsSync(path)) {
@@ -338,12 +419,16 @@ function load(root: string): ConfigLoadResult {
   const modules = parseModules(parsed.modules, path);
   if (!modules.ok) return modules;
 
+  const gate = parseGate(parsed.gate, path);
+  if (!gate.ok) return gate;
+
   return {
     ok: true,
     config: deepFreeze({
       twig: { tags: twig.value, discovery: discovery.value },
       lsp: lsp.value,
       modules: modules.value,
+      gate: gate.value,
     }),
     path,
   };

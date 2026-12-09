@@ -22,7 +22,7 @@ describe('module registry — auto detection', () => {
     const tools = await buildToolMap(undefined, { directory: fixture('php/composer'), logger });
     const names = Object.keys(tools);
 
-    expect(names).toHaveLength(19);
+    expect(names).toHaveLength(21);
     expect(names).toContain('extract_method');
     expect(names).toContain('lsp_code_action');
     expect(names).toContain('lsp_diagnostics');
@@ -94,7 +94,7 @@ describe('module registry — explicit selection', () => {
     const tools = await buildToolMap({ modules: ['core'] }, { logger });
     const names = Object.keys(tools);
 
-    expect(names).toHaveLength(9);
+    expect(names).toHaveLength(11);
     expect(names).not.toContain('sonar_search');
     expect(names).not.toContain('lsp_references');
   });
@@ -148,7 +148,7 @@ describe('module registry — disable option', () => {
     );
 
     expect(Object.keys(tools)).not.toContain('sonar_search');
-    expect(Object.keys(tools)).toHaveLength(18);
+    expect(Object.keys(tools)).toHaveLength(20);
     expect(warnings).toHaveLength(0);
   });
 
@@ -159,7 +159,7 @@ describe('module registry — disable option', () => {
       { logger }
     );
 
-    expect(Object.keys(tools)).toHaveLength(9);
+    expect(Object.keys(tools)).toHaveLength(11);
     expect(warnings.some((warning) => warning.includes('does_not_exist'))).toBe(true);
   });
 });
@@ -172,7 +172,7 @@ describe('module registry — invalid options', () => {
 
     expect(warnings.some((warning) => warning.includes('nope'))).toBe(true);
     expect(Object.keys(tools).sort()).toEqual(Object.keys(core).sort());
-    expect(Object.keys(tools)).toHaveLength(9);
+    expect(Object.keys(tools)).toHaveLength(11);
   });
 
   it('fails closed to core for a string modules value', async () => {
@@ -180,7 +180,7 @@ describe('module registry — invalid options', () => {
     const tools = await buildToolMap({ modules: 'core' }, { logger });
     const names = Object.keys(tools);
 
-    expect(names).toHaveLength(9);
+    expect(names).toHaveLength(11);
     expect(names).not.toContain('sonar_search');
     expect(names).not.toContain('lsp_references');
     expect(warnings.some((warning) => warning.includes('Invalid "modules" option'))).toBe(true);
@@ -190,7 +190,7 @@ describe('module registry — invalid options', () => {
     const { warnings, logger } = captureLogger();
     const tools = await buildToolMap({ modules: ['core', 5] }, { logger });
 
-    expect(Object.keys(tools)).toHaveLength(9);
+    expect(Object.keys(tools)).toHaveLength(11);
     expect(warnings.some((warning) => warning.includes('Invalid "modules" option'))).toBe(true);
   });
 });
@@ -200,7 +200,7 @@ describe('module registry — termlab', () => {
     const tools = await buildToolMap({ modules: ['termlab'] }, { logger: () => {} });
     const names = Object.keys(tools);
 
-    expect(names).toHaveLength(15);
+    expect(names).toHaveLength(17);
     expect(names).toContain('trace_decode');
     expect(names).toContain('width_check');
     expect(names).toContain('term_checksum');
@@ -215,7 +215,7 @@ describe('module registry — imagelab', () => {
     const tools = await buildToolMap({ modules: ['imagelab'] }, { logger: () => {} });
     const names = Object.keys(tools);
 
-    expect(names).toHaveLength(15);
+    expect(names).toHaveLength(17);
     for (const name of [
       'img_diff',
       'img_sample',
@@ -279,7 +279,7 @@ describe('module registry — include option', () => {
     const tools = await buildToolMap({ modules: ['core'], include: ['nope'] }, { logger });
 
     expect(warnings.some((warning) => warning.includes('nope'))).toBe(true);
-    expect(Object.keys(tools)).toHaveLength(9);
+    expect(Object.keys(tools)).toHaveLength(11);
   });
 
   it('warns for a non-array include option', async () => {
@@ -355,7 +355,7 @@ describe('module registry — project .supertools.json modules', () => {
     const tools = await buildToolMap({ modules: ['core'] }, { directory: dir, logger: () => {} });
     const names = Object.keys(tools);
 
-    expect(names).toHaveLength(9);
+    expect(names).toHaveLength(11);
     expect(names).toContain('batch_edit');
   });
 
@@ -375,7 +375,7 @@ describe('module registry — project .supertools.json modules', () => {
 
     const tools = await buildToolMap({ modules: ['core'] }, { directory: dir, logger });
 
-    expect(Object.keys(tools)).toHaveLength(9);
+    expect(Object.keys(tools)).toHaveLength(11);
     expect(warnings.some((warning) => warning.includes('JSON'))).toBe(true);
   });
 
