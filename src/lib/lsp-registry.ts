@@ -10,6 +10,7 @@
 import { pathToFileURL } from 'node:url';
 import { LspClient } from './lsp-client';
 import { logDebugEvent } from './debug-logger';
+import { probeSucceeds } from './binary-probe';
 import { loadSupertoolsConfig, type LspServerOverride } from './framework/config';
 import { findConfigRoot, nearestMarker, resolveProjectRoot, type RootStrategy } from './lsp-roots';
 
@@ -33,6 +34,12 @@ export interface ServerConfig {
   rootStrategy?: RootStrategy;
   /** Hint for installing the server (shown to the user if missing) */
   installHint?: string;
+  /**
+   * Command that must exit 0 for the server to count as installed. For binaries
+   * that exist as a stub without the real tool (rustup proxy without the
+   * component, #162). Without it, a PATH lookup decides.
+   */
+  probe?: string[];
   disable?: boolean;
 }
 
@@ -109,6 +116,7 @@ export const DEFAULT_SERVERS: ServerConfig[] = [
     rootMarkers: ['Cargo.toml'],
     rootStrategy: 'cargo-workspace',
     installHint: 'rustup component add rust-analyzer',
+    probe: ['rust-analyzer', '--version'],
   },
   {
     id: 'intelephense',
@@ -265,7 +273,7 @@ export class LspRegistry {
       return null;
     }
 
-    if (!this.isInstalled(config.command)) {
+    if (!this.isInstalled(config.command, config.probe)) {
       logDebugEvent('lsp.resolve.not-installed', {
         command: config.command[0],
         installHint: config.installHint,
@@ -349,10 +357,10 @@ export class LspRegistry {
   }
 
   /**
-   * Check if a binary is installed by running `which`.
-   * Returns true if the binary exists and is executable.
+   * Check if a binary is installed by running `which`, then — if a probe is
+   * configured — whether the probe command exits 0 (#162).
    */
-  isInstalled(command: string[]): boolean {
+  isInstalled(command: string[], probe?: string[]): boolean {
     if (!command || command.length === 0) return false;
 
     const binary = command[0];
@@ -361,7 +369,8 @@ export class LspRegistry {
       stderr: 'pipe',
     });
 
-    return proc.exitCode === 0;
+    if (proc.exitCode !== 0) return false;
+    return probe && probe.length > 0 ? probeSucceeds(probe) : true;
   }
 
   /**
