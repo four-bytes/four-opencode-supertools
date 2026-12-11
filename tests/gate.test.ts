@@ -181,6 +181,22 @@ describe('runGate', () => {
     expect(stamp?.steps[1].name).toBe('typecheck');
   });
 
+  it('names the cause before the tool output when a step with a hint fails (#163)', async () => {
+    const dir = await makeRepo();
+    const runner: GateRunner = async () => ({
+      exitCode: 1,
+      output: 'error: lockfile had changes\n',
+    });
+    const result = await runGate(
+      [{ name: 'lockfile', command: ['x'], hint: 'bun.lock out of sync with package.json' }],
+      { cwd: dir, runner }
+    );
+
+    expect(result.overall).toBe('red');
+    expect(result.steps[0].detail?.startsWith('bun.lock out of sync with package.json')).toBe(true);
+    expect(result.steps[0].detail).toContain('lockfile had changes');
+  });
+
   it('records the package version in the stamp', async () => {
     const dir = await makeRepo();
     const result = await runGate([{ name: 'lint', command: ['ok'] }], {
@@ -227,6 +243,21 @@ describe('detectGateSteps', () => {
     expect(steps[0].command).toEqual(['bun', 'run', 'lint']);
     expect(steps[1].command).toEqual(['bun', 'run', 'typecheck']);
     expect(steps[2].command).toEqual(['bun', 'test']);
+  });
+
+  it('puts a lockfile step first when bun.lock exists (#163)', async () => {
+    const dir = bunProject();
+    writeFileSync(join(dir, 'bun.lock'), '{}', 'utf8');
+    const steps = await detectGateSteps(dir);
+
+    expect(steps.map((step) => step.name)).toEqual(['lockfile', 'lint', 'typecheck', 'tests']);
+    expect(steps[0].command).toEqual(['bun', 'install', '--frozen-lockfile']);
+    expect(steps[0].hint).toContain('bun.lock out of sync');
+  });
+
+  it('adds no lockfile step without bun.lock (#163)', async () => {
+    const steps = await detectGateSteps(bunProject());
+    expect(steps.map((step) => step.name)).not.toContain('lockfile');
   });
 
   it('lets .supertools.json gate.steps replace auto-detection completely', async () => {

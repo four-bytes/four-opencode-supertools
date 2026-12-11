@@ -163,6 +163,7 @@ Run tests for a specific file and return only failures. In a Go module (`go.mod`
 
 Run the project's full local quality gate once and write the result to `.git/four-gate.json`. Steps run in order and stop at the first failure:
 
+0. **lockfile** — only when `bun.lock` exists: `bun install --frozen-lockfile`. Fails when `bun.lock` no longer matches `package.json`; the detail starts with "bun.lock out of sync with package.json — run bun install and commit bun.lock".
 1. **lint** — `package.json` `scripts.lint` → `bun run lint`; else Deno → `deno lint .`; else PHP + `vendor/bin/pint` → `php vendor/bin/pint --test`.
 2. **static analysis** — PHP + `vendor/bin/phpstan` → `php vendor/bin/phpstan analyse --no-progress`; TS `scripts.typecheck` → `bun run typecheck`, else tsconfig → `bun x tsc --noEmit`; Deno → `deno check <export entry>`; Go → `go build ./...` + `golangci-lint run ./...` (when installed); Rust → `cargo clippy --all-targets`.
 3. **framework gate** — only when `bin/console` exists: `cache:clear`, `lint:container`, `lint:yaml`, `lint:twig`, `lint:xliff`, skipping commands the console does not list.

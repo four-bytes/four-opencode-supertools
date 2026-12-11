@@ -28,7 +28,7 @@ Module bundles: `core` (editing/meta/quality gate), `search`, `lsp`, `php` (AST)
 - `solution_confidence` — weighted verification scoring (tests 0.5 + coverage 0.5)
 
 ### Quality Gate (2 tools)
-- `gate_run` — run the full local gate once in order (lint → static analysis → Symfony console gate → tests), stop at the first failure and write `.git/four-gate.json` with a tree fingerprint, per-step results, overall state and tool version. `gate.steps` in `.supertools.json` replaces auto-detection; PHP steps use `XDEBUG_MODE=off`
+- `gate_run` — run the full local gate once in order (lockfile check when `bun.lock` exists → lint → static analysis → Symfony console gate → tests), stop at the first failure and write `.git/four-gate.json` with a tree fingerprint, per-step results, overall state and tool version. `gate.steps` in `.supertools.json` replaces auto-detection; PHP steps use `XDEBUG_MODE=off`
 - `gate_verify` — never runs the gate; recomputes the fingerprint and reports `fresh-green`, `fresh-red`, `stale` or `missing`. A corrupt or absent stamp is `missing`
 
 ### Search (1 tool)

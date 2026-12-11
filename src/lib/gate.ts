@@ -15,6 +15,8 @@ export interface GateStep {
   cwd?: string;
   env?: Record<string, string>;
   timeoutMs?: number;
+  /** Prepended to the failure detail so the cause is named, not just the tool output. */
+  hint?: string;
 }
 
 export interface GateStepResult {
@@ -278,6 +280,7 @@ function cloneStep(step: GateStep): GateStep {
     ...(step.cwd !== undefined ? { cwd: step.cwd } : {}),
     ...(step.env !== undefined ? { env: { ...step.env } } : {}),
     ...(step.timeoutMs !== undefined ? { timeoutMs: step.timeoutMs } : {}),
+    ...(step.hint !== undefined ? { hint: step.hint } : {}),
   };
 }
 
@@ -305,6 +308,17 @@ export async function detectGateSteps(cwd: string, configSteps?: GateStep[]): Pr
   const vendorPint = isPhp ? findVendorBinary('pint', dir) : null;
   const vendorPhpstan = isPhp ? findVendorBinary('phpstan', dir) : null;
   const vendorPhpunit = isPhp ? findVendorBinary('phpunit', dir) : null;
+
+  // 0. Lockfile: a bun.lock that no longer matches package.json is caught before
+  //    anything else (#163). Without a bun.lock the step is not added.
+  if (isFile(join(dir, 'bun.lock'))) {
+    steps.push({
+      name: 'lockfile',
+      command: ['bun', 'install', '--frozen-lockfile'],
+      cwd: dir,
+      hint: 'bun.lock out of sync with package.json — run bun install and commit bun.lock',
+    });
+  }
 
   // 1. Lint
   if (hasLintScript) {
@@ -531,7 +545,7 @@ export async function runGate(steps: GateStep[], options: GateRunOptions): Promi
       ok,
       durationMs,
       exitCode,
-      ...(ok ? {} : { detail: tail(output) }),
+      ...(ok ? {} : { detail: step.hint ? `${step.hint}\n${tail(output)}` : tail(output) }),
     };
     results.push(stepResult);
 
