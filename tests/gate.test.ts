@@ -197,6 +197,21 @@ describe('runGate', () => {
     expect(result.steps[0].detail).toContain('lockfile had changes');
   });
 
+  it('keeps the hint within the 20-line detail on verbose failures (#163)', async () => {
+    const dir = await makeRepo();
+    const noisy = Array.from({ length: 50 }, (_, i) => `line ${i}`).join('\n');
+    const runner: GateRunner = async () => ({ exitCode: 1, output: noisy });
+    const result = await runGate([{ name: 'lockfile', command: ['x'], hint: 'HINT' }], {
+      cwd: dir,
+      runner,
+    });
+
+    const lines = (result.steps[0].detail ?? '').split('\n');
+    expect(lines).toHaveLength(20);
+    expect(lines[0]).toBe('HINT');
+    expect(lines[19]).toBe('line 49');
+  });
+
   it('records the package version in the stamp', async () => {
     const dir = await makeRepo();
     const result = await runGate([{ name: 'lint', command: ['ok'] }], {
@@ -252,7 +267,9 @@ describe('detectGateSteps', () => {
 
     expect(steps.map((step) => step.name)).toEqual(['lockfile', 'lint', 'typecheck', 'tests']);
     expect(steps[0].command).toEqual(['bun', 'install', '--frozen-lockfile']);
-    expect(steps[0].hint).toContain('bun.lock out of sync');
+    expect(steps[0].hint).toBe(
+      'bun.lock out of sync with package.json — run bun install and commit bun.lock'
+    );
   });
 
   it('adds no lockfile step without bun.lock (#163)', async () => {

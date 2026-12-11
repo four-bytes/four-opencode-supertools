@@ -9,7 +9,7 @@ import { detectGateSteps, runGate } from '../lib/gate';
 export const gateRunTool = tool({
   description: `Run the project's full local quality gate once and record the result in .git/four-gate.json.
 
-Detected order: lint → static analysis (phpstan / typecheck / go build + golangci-lint / cargo clippy / deno check) → framework gate (Symfony bin/console commands it lists) → tests. Stops at the first failing step. PHP steps run with XDEBUG_MODE=off.
+Detected order: lockfile (bun install --frozen-lockfile, only with bun.lock) → lint → static analysis (phpstan / typecheck / go build + golangci-lint / cargo clippy / deno check) → framework gate (Symfony bin/console commands it lists) → tests. Stops at the first failing step. PHP steps run with XDEBUG_MODE=off.
 
 A non-empty .supertools.json "gate.steps" replaces auto-detection. The stamp records the working-tree fingerprint, per-step results and the tool version, so gate_verify can check it without re-running. Returns one compact line per executed step plus failures only.`,
 

@@ -545,7 +545,11 @@ export async function runGate(steps: GateStep[], options: GateRunOptions): Promi
       ok,
       durationMs,
       exitCode,
-      ...(ok ? {} : { detail: step.hint ? `${step.hint}\n${tail(output)}` : tail(output) }),
+      // A hinted detail keeps one tail line for the hint, so gate_run's 20-line
+      // view never cuts the hint off (#163).
+      ...(ok
+        ? {}
+        : { detail: step.hint ? `${step.hint}\n${tail(output, TAIL_LINES - 1)}` : tail(output) }),
     };
     results.push(stepResult);
 
