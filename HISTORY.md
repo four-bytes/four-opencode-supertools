@@ -4,6 +4,9 @@ All notable changes to this project. Format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Fixed
+- rust-analyzer counts as available only if `rust-analyzer --version` exits 0, not merely when a binary is on PATH. A rustup proxy without the component made `rust_ssr` and `lsp_diagnostics` run against a stub and return empty results; they now report it as unavailable. New `probe` field on LSP server configs, result cached per process for 60 s (the proxy takes ~1 s to fail). Live tests use the same check and are skipped instead of failing (#162).
+
 ## [0.18.0] - 2026-12-09
 
 ### Added

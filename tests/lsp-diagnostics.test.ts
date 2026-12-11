@@ -422,7 +422,10 @@ describe('lsp_diagnostics tool — unavailable paths', () => {
 // Real rust-analyzer — skipped when the server is missing
 // ────────────────────────────────────────────────────────────────
 
-const hasRustAnalyzer = Bun.spawnSync(['which', 'rust-analyzer']).exitCode === 0;
+// Runnable, not just on PATH: a rustup proxy without the component fails (#162).
+const hasRustAnalyzer =
+  Bun.spawnSync(['rust-analyzer', '--version'], { stdout: 'ignore', stderr: 'ignore' }).exitCode ===
+  0;
 const describeRustAnalyzer = hasRustAnalyzer ? describe : describe.skip;
 
 describeRustAnalyzer('lsp_diagnostics tool — real rust-analyzer', () => {

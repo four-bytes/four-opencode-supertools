@@ -21,6 +21,7 @@ import {
   locateSearchMatches,
   mapRustAnalyzerFailure,
   restoreRustSnapshot,
+  rustAnalyzerAvailable,
   type RustAnalyzerRunner,
   type RustSourceFile,
 } from '../src/lib/rust-ssr';
@@ -509,7 +510,8 @@ describe('rust_ssr tool — guards', () => {
   });
 });
 
-const HAS_RUST_ANALYZER = Bun.which('rust-analyzer') !== null;
+// Same check as the tool: on PATH *and* runnable (rustup proxy without the component is not, #162).
+const HAS_RUST_ANALYZER = rustAnalyzerAvailable();
 const realFixture = new URL('./fixtures/rust-ssr', import.meta.url).pathname;
 
 function copyRealFixture(): string {

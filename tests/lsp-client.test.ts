@@ -472,6 +472,17 @@ describe('LspRegistry — isInstalled', () => {
     const registry = new LspRegistry();
     expect(registry.isInstalled([])).toBe(false);
   });
+
+  // #162: a stub on PATH (rustup proxy without the component) must not count.
+  it('returns false when the binary is on PATH but the probe fails', () => {
+    const registry = new LspRegistry();
+    expect(registry.isInstalled(['ls'], ['false'])).toBe(false);
+  });
+
+  it('returns true when the binary is on PATH and the probe succeeds', () => {
+    const registry = new LspRegistry();
+    expect(registry.isInstalled(['ls'], ['true'])).toBe(true);
+  });
 });
 
 describe('LspRegistry — resolveServer', () => {

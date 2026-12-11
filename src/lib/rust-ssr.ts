@@ -3,6 +3,7 @@
 
 import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { probeSucceeds } from './binary-probe';
 
 export interface RawRustAnalyzerResult {
   exitCode: number;
@@ -22,8 +23,14 @@ export type RustAnalyzerRunner = (
 
 export const RUST_ANALYZER_COMMAND = 'rust-analyzer';
 
+/**
+ * PATH lookup plus a `--version` probe: a rustup proxy without the component
+ * is on PATH but cannot run (#162).
+ */
 export function rustAnalyzerAvailable(): boolean {
-  return Bun.which(RUST_ANALYZER_COMMAND) !== null;
+  return (
+    Bun.which(RUST_ANALYZER_COMMAND) !== null && probeSucceeds([RUST_ANALYZER_COMMAND, '--version'])
+  );
 }
 
 export const defaultRustAnalyzerRunner: RustAnalyzerRunner = async (args, options) => {
