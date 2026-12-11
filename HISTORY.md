@@ -4,6 +4,8 @@ All notable changes to this project. Format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-11
+
 ### Changed
 - `gate_run`: when `bun.lock` exists, the first step is `lockfile` (`bun install --frozen-lockfile`). A lockfile that no longer matches `package.json` turns the gate red before lint; the failure detail names the cause. Gate steps take an optional `hint` that is prepended to the failure detail (#163).
 
